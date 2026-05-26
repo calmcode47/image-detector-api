@@ -1,0 +1,39 @@
+# Python Virtual Environment
+ai-detector/venv/
+venv/
+.venv/
+
+# Datasets and Temporary Files (heavy)
+ai-detector/data/raw/
+ai-detector/data/tmp/
+ai-detector/data/processed/
+data/raw/
+data/tmp/
+data/processed/
+
+# Training artifacts & logs
+ai-detector/weights/
+ai-detector/logs/
+ai-detector/results/
+weights/
+logs/
+results/
+
+# Python Cache & Compiled Files
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+
+# Operating System Files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+
+# Editor/IDE Configs
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,145 @@
+"""
+data/download_real.py
+─────────────────────────────────────────────────────────────────────
+Downloads real photographs from two confirmed-free direct sources.
+
+Sources:
+  COCO 2017 validation — 5000 diverse real photos
+  Oxford IIIT Pets     — 7349 real pet photos
+
+Usage:
+  python data/download_real.py --source coco  --count 2000
+  python data/download_real.py --source pets  --count 2000
+  python data/download_real.py --source both  --count 2000
+"""
+
+import argparse
+import json
+import os
+import tarfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from PIL import Image
+from tqdm import tqdm
+
+OUTPUT_DIR = Path("data/raw/real")
+TMP_DIR    = Path("data/tmp")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+TMP_DIR.mkdir(exist_ok=True)
+
+IMAGE_SIZE = 256   # resize all to 256×256 for consistency
+
+
+def dl(url: str, dest: Path, desc: str = ""):
+    """Download with progress bar."""
+    def hook(count, block, total):
+        if not hasattr(hook, "bar"):
+            hook.bar = tqdm(total=total, unit="B",
+                            unit_scale=True, desc=desc)
+        hook.bar.update(block)
+    urllib.request.urlretrieve(url, dest, hook)
+    if hasattr(hook, "bar"):
+        hook.bar.close()
+
+
+def save_image(src_path: Path, dest_name: str) -> bool:
+    """Resize and save a single image."""
+    try:
+        img = Image.open(src_path).convert("RGB")
+        img = img.resize((IMAGE_SIZE, IMAGE_SIZE), Image.LANCZOS)
+        img.save(OUTPUT_DIR / dest_name, quality=95)
+        return True
+    except Exception:
+        return False
+
+
+# ── Source 1: COCO 2017 Validation ────────────────────────────────────────
+def download_coco(count: int):
+    print(f"\n📷  COCO 2017 Validation — {count} real photos")
+    print("    Source: images.cocodataset.org (direct, no login)\n")
+
+    # Download annotation file to get image URLs
+    ann_zip = TMP_DIR / "coco_ann.zip"
+    if not ann_zip.exists():
+        dl("http://images.cocodataset.org/annotations/"
+           "annotations_trainval2017.zip",
+           ann_zip, "COCO annotations (~7MB)")
+        with zipfile.ZipFile(ann_zip) as z:
+            z.extractall(TMP_DIR)
+
+    with open(TMP_DIR / "annotations" / "captions_val2017.json") as f:
+        data = json.load(f)
+
+    urls = [img["coco_url"] for img in data["images"]]
+    saved = 0
+    existing = len(list(OUTPUT_DIR.glob("coco_*.jpg")))
+
+    for i, url in enumerate(tqdm(urls, desc="COCO images")):
+        if saved >= count:
+            break
+        fname = f"coco_{existing + saved:05d}.jpg"
+        if (OUTPUT_DIR / fname).exists():
+            saved += 1
+            continue
+        try:
+            tmp = TMP_DIR / "coco_tmp.jpg"
+            urllib.request.urlretrieve(url, tmp)
+            if save_image(tmp, fname):
+                saved += 1
+        except Exception:
+            continue
+
+    print(f"  ✅  Saved {saved} COCO real images → {OUTPUT_DIR}")
+
+
+# ── Source 2: Oxford IIIT Pets ────────────────────────────────────────────
+def download_pets(count: int):
+    print(f"\n🐾  Oxford IIIT Pets — {count} real pet photos")
+    print("    Source: robots.ox.ac.uk (direct, no login)\n")
+
+    tar_path = TMP_DIR / "pets.tar.gz"
+    if not tar_path.exists():
+        dl("https://www.robots.ox.ac.uk/~vgg/data/pets/data/images.tar.gz",
+           tar_path, "Oxford Pets images (~780MB)")
+
+    extract_dir = TMP_DIR / "pets_images"
+    if not extract_dir.exists():
+        print("  Extracting...")
+        with tarfile.open(tar_path) as t:
+            t.extractall(TMP_DIR)
+        # The extracted folder is called 'images'
+        (TMP_DIR / "images").rename(extract_dir)
+
+    all_imgs = sorted(extract_dir.glob("*.jpg"))
+    existing = len(list(OUTPUT_DIR.glob("pets_*.jpg")))
+    saved = 0
+
+    for path in tqdm(all_imgs[:count], desc="Pets images"):
+        fname = f"pets_{existing + saved:05d}.jpg"
+        if (OUTPUT_DIR / fname).exists():
+            saved += 1
+            continue
+        if save_image(path, fname):
+            saved += 1
+
+    print(f"  ✅  Saved {saved} Pets real images → {OUTPUT_DIR}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", default="both",
+                        choices=["coco", "pets", "both"])
+    parser.add_argument("--count", type=int, default=2000,
+                        help="Images per source (default: 2000)")
+    args = parser.parse_args()
+
+    if args.source in ("coco", "both"):
+        download_coco(args.count)
+    if args.source in ("pets", "both"):
+        download_pets(args.count)
+
+    total = len(list(OUTPUT_DIR.glob("*.jpg")))
+    print(f"\n📊  Total real images: {total}")
+    print(f"    Saved to: {OUTPUT_DIR}")
