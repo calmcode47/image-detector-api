@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SentryEye — Deep AI Image Detector</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Outfit:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    
+    <!-- Premium CSS Styles -->
+    <style>
+        :root {
+            --bg-base: #060913;
+            --bg-surface: rgba(13, 20, 38, 0.55);
+            --border-color: rgba(255, 255, 255, 0.08);
+            --border-hover: rgba(6, 182, 212, 0.4);
+            
+            --color-text: #f3f4f6;
+            --color-muted: #9ca3af;
+            
+            --color-primary: #06b6d4; /* Cyan */
+            --color-primary-rgb: 6, 182, 212;
+            
+            --color-real: #10b981; /* Emerald */
+            --color-real-glow: rgba(16, 185, 129, 0.35);
+            
+            --color-ai: #d946ef; /* Magenta */
+            --color-ai-glow: rgba(217, 70, 239, 0.35);
+            
+            --transition-smooth: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            --transition-bounce: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-base);
+            color: var(--color-text);
+            min-height: 100vh;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            background-image: 
+                radial-gradient(circle at 10% 20%, rgba(6, 182, 212, 0.05) 0%, transparent 40%),
+                radial-gradient(circle at 90% 80%, rgba(217, 70, 239, 0.04) 0%, transparent 40%);
+        }
+
+        header {
+            max-width: 1200px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 2rem 2rem 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .logo-container {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .logo-icon {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--color-primary), #d946ef);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 20px rgba(6, 182, 212, 0.3);
+        }
+
+        .logo-text {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.5rem;
+            font-weight: 800;
+            background: linear-gradient(to right, #fff, #a5b4fc);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.5px;
+        }
+
+        .logo-badge {
+            font-size: 0.7rem;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid var(--border-color);
+            padding: 0.2rem 0.5rem;
+            border-radius: 20px;
+            color: var(--color-primary);
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+
+        .main-container {
+            max-width: 1200px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 2rem;
+            flex-grow: 1;
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 2.5rem;
+            align-items: start;
+        }
+
+        @media (max-width: 968px) {
+            .main-container {
+                grid-template-columns: 1fr;
+                gap: 2rem;
+                padding: 1rem;
+            }
+        }
+
+        /* Glassmorphic card */
+        .glass-card {
+            background: var(--bg-surface);
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            border: 1px solid var(--border-color);
+            border-radius: 24px;
+            padding: 2.2rem;
+            transition: var(--transition-smooth);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .glass-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0) 100%);
+        }
+
+        .intro-text h1 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 2.8rem;
+            font-weight: 800;
+            line-height: 1.15;
+            letter-spacing: -1px;
+            margin-bottom: 1rem;
+            background: linear-gradient(to bottom right, #ffffff, #94a3b8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .intro-text p {
+            color: var(--color-muted);
+            font-size: 1.05rem;
+            line-height: 1.6;
+            margin-bottom: 2rem;
+        }
+
+        /* Drag & Drop Upload Zone */
+        .upload-zone {
+            border: 2px dashed rgba(255, 255, 255, 0.12);
+            border-radius: 20px;
+            padding: 3rem 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+            background: rgba(255, 255, 255, 0.01);
+            position: relative;
+        }
+
+        .upload-zone:hover, .upload-zone.dragover {
+            border-color: var(--color-primary);
+            background: rgba(6, 182, 212, 0.03);
+            box-shadow: 0 0 30px rgba(6, 182, 212, 0.05);
+        }
+
+        .upload-zone.dragover {
+            transform: scale(1.02);
+        }
+
+        .upload-icon-container {
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 1.5rem auto;
+            transition: var(--transition-bounce);
+        }
+
+        .upload-zone:hover .upload-icon-container {
+            transform: translateY(-5px);
+            background: rgba(6, 182, 212, 0.1);
+            border-color: rgba(6, 182, 212, 0.2);
+            color: var(--color-primary);
+        }
+
+        .upload-zone svg {
+            width: 32px;
+            height: 32px;
+            color: var(--color-muted);
+            transition: var(--transition-smooth);
+        }
+
+        .upload-zone:hover svg {
+            color: var(--color-primary);
+        }
+
+        .upload-zone h3 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+        }
+
+        .upload-zone p {
+            color: var(--color-muted);
+            font-size: 0.9rem;
+            margin-bottom: 1.2rem;
+        }
+
+        .btn-select {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border-color);
+            padding: 0.6rem 1.5rem;
+            border-radius: 12px;
+            color: #fff;
+            font-weight: 500;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .upload-zone:hover .btn-select {
+            background: var(--color-primary);
+            border-color: var(--color-primary);
+            box-shadow: 0 4px 15px rgba(6, 182, 212, 0.35);
+        }
+
+        #file-input {
+            display: none;
+        }
+
+        /* Scanning overlay / Loader */
+        .scan-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(6, 9, 19, 0.95);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+        }
+
+        .radar {
+            position: relative;
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            border: 1px solid rgba(6, 182, 212, 0.15);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 2rem;
+        }
+
+        .radar::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            border-radius: 50%;
+            background: conic-gradient(from 0deg, transparent 40%, rgba(6, 182, 212, 0.4));
+            animation: rotateRadar 2s linear infinite;
+        }
+
+        @keyframes rotateRadar {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .radar-inner {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: rgba(6, 182, 212, 0.05);
+            border: 1px solid rgba(6, 182, 212, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1;
+        }
+
+        .radar-inner svg {
+            width: 32px;
+            height: 32px;
+            color: var(--color-primary);
+            animation: pulseIcon 1.5s ease-in-out infinite alternate;
+        }
+
+        @keyframes pulseIcon {
+            from { transform: scale(0.9); opacity: 0.6; }
+            to { transform: scale(1.1); opacity: 1; }
+        }
+
+        .scan-status {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.4rem;
+            font-weight: 700;
+            margin-bottom: 0.5rem;
+            letter-spacing: -0.5px;
+        }
+
+        .scan-subtext {
+            color: var(--color-muted);
+            font-size: 0.9rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .scan-log {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: var(--color-primary);
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(6, 182, 212, 0.15);
+            padding: 0.6rem 1.2rem;
+            border-radius: 8px;
+            max-width: 80%;
+            text-align: left;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            animation: typeLog 4s steps(40) infinite;
+        }
+
+        /* Results Panel wrapper */
+        .results-panel {
+            display: none;
+            animation: fadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .results-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1.8rem;
+        }
+
+        .results-title {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+        }
+
+        .btn-reset {
+            background: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--color-muted);
+            padding: 0.5rem 1rem;
+            border-radius: 10px;
+            font-weight: 500;
+            font-size: 0.85rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            transition: var(--transition-smooth);
+        }
+
+        .btn-reset:hover {
+            border-color: rgba(255, 255, 255, 0.2);
+            color: #fff;
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        /* Side-by-side Interactive Swipe Slider */
+        .slider-section {
+            margin-bottom: 2.2rem;
+        }
+
+        .comparison-slider {
+            position: relative;
+            width: 100%;
+            height: 380px;
+            border-radius: 20px;
+            overflow: hidden;
+            border: 1px solid var(--border-color);
+            background: #000;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .slider-img {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            pointer-events: none;
+        }
+
+        .img-before {
+            z-index: 1;
+        }
+
+        .img-after {
+            z-index: 2;
+            width: 50%; /* Resized by slider script */
+            border-right: 2px solid #fff;
+            filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.8));
+            overflow: hidden;
+        }
+
+        .img-after img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            max-width: none;
+        }
+
+        .slider-bar {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 50%;
+            width: 4px;
+            background: #fff;
+            z-index: 3;
+            cursor: ew-resize;
+            box-shadow: 0 0 12px rgba(0, 0, 0, 0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .slider-handle {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: #fff;
+            border: 3px solid var(--bg-base);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--bg-base);
+            transition: transform 0.2s;
+        }
+
+        .slider-bar:hover .slider-handle {
+            transform: scale(1.1);
+        }
+
+        .slider-label {
+            position: absolute;
+            bottom: 12px;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(8px);
+            padding: 0.3rem 0.8rem;
+            border-radius: 6px;
+            font-size: 0.75rem;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            z-index: 2;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .label-before {
+            right: 12px;
+            color: var(--color-primary);
+        }
+
+        .label-after {
+            left: 12px;
+            color: #fff;
+        }
+
+        /* Results Metrics Right Side */
+        .metrics-card {
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        .verdict-header {
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+        }
+
+        /* Gauge Meter */
+        .gauge-container {
+            position: relative;
+            width: 96px;
+            height: 96px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .gauge-svg {
+            transform: rotate(-90deg);
+            width: 96px;
+            height: 96px;
+        }
+
+        .gauge-bg {
+            fill: none;
+            stroke: rgba(255, 255, 255, 0.04);
+            stroke-width: 8px;
+        }
+
+        .gauge-fill {
+            fill: none;
+            stroke-width: 8px;
+            stroke-linecap: round;
+            stroke-dasharray: 251.2;
+            stroke-dashoffset: 251.2; /* Controlled dynamically */
+            transition: stroke-dashoffset 1s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .gauge-text {
+            position: absolute;
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #fff;
+        }
+
+        .verdict-info {
+            flex-grow: 1;
+        }
+
+        .verdict-label {
+            font-size: 0.8rem;
+            color: var(--color-muted);
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            margin-bottom: 0.25rem;
+            font-weight: 500;
+        }
+
+        .verdict-badge {
+            font-family: 'Outfit', sans-serif;
+            font-size: 2.2rem;
+            font-weight: 800;
+            letter-spacing: -1px;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+        }
+
+        /* Verdict Themes */
+        .theme-real {
+            --verdict-color: var(--color-real);
+            --verdict-glow: var(--color-real-glow);
+        }
+
+        .theme-ai {
+            --verdict-color: var(--color-ai);
+            --verdict-glow: var(--color-ai-glow);
+        }
+
+        .verdict-badge {
+            color: var(--verdict-color);
+            text-shadow: 0 0 25px var(--verdict-glow);
+        }
+
+        .gauge-fill {
+            stroke: var(--verdict-color);
+            filter: drop-shadow(0 0 6px var(--verdict-glow));
+        }
+
+        /* Breakdown Bars */
+        .breakdown-section {
+            border-top: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--border-color);
+            padding: 1.8rem 0;
+            display: flex;
+            flex-direction: column;
+            gap: 1.25rem;
+        }
+
+        .bar-container {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .bar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+
+        .bar-label {
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .bar-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 600;
+        }
+
+        .bar-track {
+            height: 10px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .bar-fill {
+            height: 100%;
+            width: 0%; /* Dynamic animation */
+            border-radius: 6px;
+            transition: width 1s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .fill-real {
+            background: linear-gradient(90deg, #10b981, #34d399);
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.3);
+        }
+
+        .fill-ai {
+            background: linear-gradient(90deg, #d946ef, #f472b6);
+            box-shadow: 0 0 10px rgba(217, 70, 239, 0.3);
+        }
+
+        /* XAI Explanation Section */
+        .explanation-section h4 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.05rem;
+            font-weight: 600;
+            margin-bottom: 0.6rem;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .explanation-section svg {
+            width: 18px;
+            height: 18px;
+            color: var(--color-primary);
+        }
+
+        .explanation-section p {
+            color: var(--color-muted);
+            font-size: 0.9rem;
+            line-height: 1.55;
+        }
+
+        .footer {
+            max-width: 1200px;
+            width: 100%;
+            margin: auto auto 0 auto;
+            padding: 2rem;
+            text-align: center;
+            border-top: 1px solid var(--border-color);
+            color: rgba(255, 255, 255, 0.25);
+            font-size: 0.8rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .footer a {
+            color: rgba(255, 255, 255, 0.4);
+            text-decoration: none;
+            transition: var(--transition-smooth);
+        }
+
+        .footer a:hover {
+            color: var(--color-primary);
+        }
+
+        @media (max-width: 768px) {
+            .footer {
+                flex-direction: column;
+                gap: 1rem;
+                padding: 1.5rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header Section -->
+    <header>
+        <div class="logo-container">
+            <div class="logo-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" style="width: 22px; height: 22px; color: #fff;">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                </svg>
+            </div>
+            <span class="logo-text">SentryEye</span>
+            <span class="logo-badge">v1.0</span>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="main-container">
+        
+        <!-- Left Column: Input Uploader / Image Swipe Slider -->
+        <section class="glass-card" style="min-height: 480px;">
+            
+            <!-- Scanning radar screen overlay -->
+            <div class="scan-overlay" id="scan-overlay">
+                <div class="radar">
+                    <div class="radar-inner">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 21l8.982-8.979M19 12l-8.982 8.979M9 12l.812-5.096M12.982 3.021 12 8.118m0 0L3.018 17.098M12 8.118l8.982 8.98M12 8.118l-8.982 8.98m17.964 0L12 8.118" />
+                        </svg>
+                    </div>
+                </div>
+                <div class="scan-status" id="scan-status">Extracting Features</div>
+                <div class="scan-subtext">Running deep convolutional networks...</div>
+                <div class="scan-log" id="scan-log">Analyzing tensors...</div>
+            </div>
+
+            <!-- Upload Zone -->
+            <div class="upload-zone" id="drop-zone">
+                <div class="upload-icon-container">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0 3 3m-3-3-3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z" />
+                    </svg>
+                </div>
+                <h3>Drop your image here</h3>
+                <p>Supports JPEG, JPG, and PNG files</p>
+                <button class="btn-select" onclick="document.getElementById('file-input').click()">Browse Files</button>
+                <input type="file" id="file-input" accept="image/jpeg, image/jpg, image/png">
+            </div>
+
+            <!-- Swipe Comparison Slider (Visible only after analysis) -->
+            <div class="results-panel" id="results-slider-container">
+                <div class="results-header">
+                    <h3 class="results-title">XAI Heatmap Slider</h3>
+                    <button class="btn-reset" onclick="resetApp()">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 16px; height: 16px;">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
+                        </svg>
+                        Test Another Image
+                    </button>
+                </div>
+                
+                <div class="slider-section">
+                    <div class="comparison-slider" id="image-slider">
+                        <!-- Heatmap Overlay (Before / Right image) -->
+                        <div class="slider-img img-before">
+                            <img src="" id="img-source-raw" alt="Raw source">
+                        </div>
+                        
+                        <!-- Raw Original (After / Left image) -->
+                        <div class="slider-img img-after" id="slider-mask">
+                            <img src="" id="img-source-overlay" alt="Grad-CAM overlay">
+                        </div>
+                        
+                        <!-- Drag Bar -->
+                        <div class="slider-bar" id="slider-bar">
+                            <div class="slider-handle">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="3" stroke="currentColor" style="width: 16px; height: 16px;">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 15 12 18.75 15.75 15m-7.5-6L12 5.25 15.75 9" style="transform: rotate(90deg); transform-origin: center;" />
+                                </svg>
+                            </div>
+                        </div>
+                        
+                        <!-- Labels -->
+                        <span class="slider-label label-after">Grad-CAM Explanation</span>
+                        <span class="slider-label label-before">Original Image</span>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- Right Column: Welcome Intro / Results Metrics -->
+        <section class="glass-card" style="min-height: 480px;" id="right-column-card">
+            
+            <!-- Default Welcome Display -->
+            <div class="intro-text" id="intro-welcome">
+                <h1>AI Image Verification</h1>
+                <p>
+                    Verify if your photograph is an authentic camera exposure or generated by a generative network. SentryEye evaluates pixel-level upsampling anomalies, frequency anomalies, and localized lighting signatures.
+                </p>
+                <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); border-radius: 16px; padding: 1.25rem;">
+                    <h4 style="font-family: 'Outfit'; font-size: 1rem; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem; color: #fff;">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 18px; height: 18px; color: var(--color-primary);">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+                        </svg>
+                        Advanced Deep Learning
+                    </h4>
+                    <p style="font-size: 0.85rem; line-height: 1.5; color: var(--color-muted);">
+                        Powered by a customized <strong>EfficientNet-V2-S</strong> deep network. Trained extensively on authentic dataset matrices and modern diffusion generator outputs.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Verdict Analysis Details (Visible after prediction) -->
+            <div class="results-panel" id="results-metrics-container">
+                <div class="metrics-card">
+                    
+                    <!-- Top verdict header -->
+                    <div class="verdict-header" id="verdict-wrapper">
+                        <!-- Dynamic Circular Gauge -->
+                        <div class="gauge-container">
+                            <svg class="gauge-svg">
+                                <circle class="gauge-bg" cx="48" cy="48" r="40"></circle>
+                                <circle class="gauge-fill" id="circular-gauge" cx="48" cy="48" r="40"></circle>
+                            </svg>
+                            <span class="gauge-text" id="gauge-percent">0%</span>
+                        </div>
+                        
+                        <div class="verdict-info">
+                            <div class="verdict-label">Analysis Verdict</div>
+                            <div class="verdict-badge" id="verdict-name">REAL</div>
+                        </div>
+                    </div>
+                    
+                    <!-- Breakdown Bars -->
+                    <div class="breakdown-section">
+                        <!-- Real probability -->
+                        <div class="bar-container">
+                            <div class="bar-header">
+                                <span class="bar-label" style="color: var(--color-real);">Authentic Image (Real)</span>
+                                <span class="bar-val" id="val-real">0.00%</span>
+                            </div>
+                            <div class="bar-track">
+                                <div class="bar-fill fill-real" id="fill-real"></div>
+                            </div>
+                        </div>
+                        
+                        <!-- AI probability -->
+                        <div class="bar-container">
+                            <div class="bar-header">
+                                <span class="bar-label" style="color: var(--color-ai);">Synthetic (AI Generated)</span>
+                                <span class="bar-val" id="val-ai">0.00%</span>
+                            </div>
+                            <div class="bar-track">
+                                <div class="bar-fill fill-ai" id="fill-ai"></div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Dynamic Text Explanation -->
+                    <div class="explanation-section">
+                        <h4>
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 1 1 1.063 1.062 1.25 1.25 0 1 0-1.063-1.062ZM12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" />
+                            </svg>
+                            Interpretation of Heatmap
+                        </h4>
+                        <p id="explanation-text">
+                            Our network evaluated the structural pixel distribution...
+                        </p>
+                    </div>
+
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div>SentryEye Convolutional Verification System</div>
+        <div>
+            Powered by PyTorch & FastAPI | <a href="#" onclick="alert('Grad-CAM (Gradient-weighted Class Activation Mapping) computes gradients of the output prediction with respect to the final convolutional feature maps, showing the exact pixel areas that triggered the decision.')">Learn More</a>
+        </div>
+    </footer>
+
+    <!-- Interactive Scripting -->
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const scanOverlay = document.getElementById('scan-overlay');
+        const scanStatus = document.getElementById('scan-status');
+        const scanLog = document.getElementById('scan-log');
+        
+        // Welcome and results containers
+        const introWelcome = document.getElementById('intro-welcome');
+        const resultsSlider = document.getElementById('results-slider-container');
+        const resultsMetrics = document.getElementById('results-metrics-container');
+        
+        // Results elements
+        const imgRaw = document.getElementById('img-source-raw');
+        const imgOverlay = document.getElementById('img-source-overlay');
+        const verdictWrapper = document.getElementById('verdict-wrapper');
+        const verdictName = document.getElementById('verdict-name');
+        const gaugePercent = document.getElementById('gauge-percent');
+        const circularGauge = document.getElementById('circular-gauge');
+        
+        const valReal = document.getElementById('val-real');
+        const valAi = document.getElementById('val-ai');
+        const fillReal = document.getElementById('fill-real');
+        const fillAi = document.getElementById('fill-ai');
+        const explanationText = document.getElementById('explanation-text');
+
+        // Setup dropzone events
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                dropZone.classList.add('dragover');
+            }, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+            }, false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if (files.length > 0) {
+                processFile(files[0]);
+            }
+        }, false);
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length > 0) {
+                processFile(fileInput.files[0]);
+            }
+        });
+
+        // Backend prediction interaction
+        function processFile(file) {
+            // Validate file format
+            if (!file.type.match('image.*')) {
+                alert('Please upload a valid image file (PNG, JPG, or JPEG).');
+                return;
+            }
+
+            // Display loading overlay
+            scanOverlay.style.display = 'flex';
+            
+            // Animated terminal status simulator
+            const logs = [
+                "Allocating CUDA/MPS hardware buffer...",
+                "Decoding image matrix structure...",
+                "Rescaling image to model dimensions (224x224)...",
+                "Normalizing color tensors...",
+                "Executing forward pass on backbone layers...",
+                "Analyzing spatial high-frequency grids...",
+                "Computing gradient backpropagation of predicted class...",
+                "Synthesizing Grad-CAM explainability matrix..."
+            ];
+            
+            let logIndex = 0;
+            const logInterval = setInterval(() => {
+                if (logIndex < logs.length) {
+                    scanLog.innerText = logs[logIndex];
+                    logIndex++;
+                }
+            }, 350);
+
+            // Set up form data for upload
+            const formData = new FormData();
+            formData.append('file', file);
+
+            // Fetch original image as local url so we can display raw immediately
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                imgRaw.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+
+            // Post request to backend prediction API
+            fetch('/api/predict', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Verification failed. Is the model trained?');
+                }
+                return response.json();
+            })
+            .then(data => {
+                clearInterval(logInterval);
+                if (data.success) {
+                    setTimeout(() => {
+                        renderResults(data);
+                    }, 500);
+                } else {
+                    alert('Prediction error: ' + data.error);
+                    resetApp();
+                }
+            })
+            .catch(error => {
+                clearInterval(logInterval);
+                alert('Connection error: ' + error.message);
+                resetApp();
+            });
+        }
+
+        // Render predicted results into UI
+        function renderResults(data) {
+            // Hide loading overlay and default welcome
+            scanOverlay.style.display = 'none';
+            dropZone.style.display = 'none';
+            introWelcome.style.display = 'none';
+            
+            // Set slider overlay
+            imgOverlay.src = data.gradcam;
+            
+            // Configure themes based on prediction (REAL = Emerald, AI = Magenta)
+            if (data.prediction === 'real') {
+                verdictWrapper.className = 'verdict-header theme-real';
+                verdictName.innerText = 'REAL IMAGE';
+                explanationText.innerHTML = `Our neural networks evaluated the photograph and confirmed with high probability it is authentic. The <strong>Grad-CAM visual heatmap</strong> shows that the model concentrated its focus on organic textures and natural lighting gradients, with no evidence of generative upsampling grid patterns.`;
+            } else {
+                verdictWrapper.className = 'verdict-header theme-ai';
+                verdictName.innerText = 'AI GENERATED';
+                explanationText.innerHTML = `Our neural networks detected strong digital artifacts characteristic of generative models (e.g. Diffusion, GAN). The <strong>Grad-CAM overlay highlights highlighted red zones</strong> where the model spotted high-frequency repeating textures, artificial contrast gradients, or synthetic upsampling boundary anomalies.`;
+            }
+
+            // Animate gauge indicator (Circular Dashoffset: circumference = 2 * pi * 40 = 251.2)
+            const confidencePercent = Math.round(data.confidence * 100);
+            gaugePercent.innerText = `${confidencePercent}%`;
+            
+            const circumference = 251.2;
+            const offset = circumference - (data.confidence * circumference);
+            circularGauge.style.strokeDashoffset = offset;
+
+            // Animate breakdown bars
+            const realPct = Math.round(data.breakdown.real * 10000) / 100;
+            const aiPct = Math.round(data.breakdown.ai * 10000) / 100;
+            
+            valReal.innerText = `${realPct.toFixed(2)}%`;
+            valAi.innerText = `${aiPct.toFixed(2)}%`;
+            
+            setTimeout(() => {
+                fillReal.style.width = `${realPct}%`;
+                fillAi.style.width = `${aiPct}%`;
+            }, 100);
+
+            // Display results panel
+            resultsSlider.style.display = 'block';
+            resultsMetrics.style.display = 'block';
+            
+            // Reset slider split boundary position to center
+            resetSlider();
+        }
+
+        // Reset application state to upload screen
+        function resetApp() {
+            scanOverlay.style.display = 'none';
+            resultsSlider.style.display = 'none';
+            resultsMetrics.style.display = 'none';
+            
+            dropZone.style.display = 'block';
+            introWelcome.style.display = 'block';
+            
+            // Clear inputs
+            fileInput.value = '';
+            
+            // Reset animated elements
+            fillReal.style.width = '0%';
+            fillAi.style.width = '0%';
+            circularGauge.style.strokeDashoffset = '251.2';
+            gaugePercent.innerText = '0%';
+        }
+
+        // --- Interactive swipe slider implementation ---
+        const slider = document.getElementById('image-slider');
+        const sliderMask = document.getElementById('slider-mask');
+        const sliderBar = document.getElementById('slider-bar');
+        
+        let isDragging = false;
+
+        function setSliderPosition(x) {
+            const rect = slider.getBoundingClientRect();
+            // Calculate relative offset ratio (0 to 1)
+            let ratio = (x - rect.left) / rect.width;
+            if (ratio < 0) ratio = 0;
+            if (ratio > 1) ratio = 1;
+            
+            // Apply widths and positions
+            sliderMask.style.width = `${ratio * 100}%`;
+            sliderBar.style.left = `${ratio * 100}%`;
+        }
+
+        function resetSlider() {
+            sliderMask.style.width = '50%';
+            sliderBar.style.left = '50%';
+        }
+
+        // Desktop mouse event listeners
+        sliderBar.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            e.preventDefault();
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            setSliderPosition(e.clientX);
+        });
+
+        // Mobile touch event listeners
+        sliderBar.addEventListener('touchstart', (e) => {
+            isDragging = true;
+        });
+
+        window.addEventListener('touchend', () => {
+            isDragging = false;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (!isDragging) return;
+            if (e.touches.length > 0) {
+                setSliderPosition(e.touches[0].clientX);
+            }
+        });
+    </script>
+</body>
+</html>
