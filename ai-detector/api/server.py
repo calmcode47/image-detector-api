@@ -13,6 +13,7 @@ import base64
 import io
 import os
 import sys
+import json
 from pathlib import Path
 
 import cv2
@@ -26,38 +27,71 @@ from torchvision import transforms
 
 # Add project root to path for model imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from model.architecture import AIDetector
 
-app = FastAPI(title="AI Image Detector API", version="1.0.0")
+app = FastAPI(title="AI Image Detector API", version="2.0.0")
 
 # Setup constants
 MEAN = [0.485, 0.456, 0.406]
 STD  = [0.229, 0.224, 0.225]
-WEIGHTS_PATH = Path("weights/detector_best.pth")
 
-# Global variables for model and classes
+WEIGHTS_V2  = "weights/detector_v2_best.pth"
+CALIBRATION = "weights/calibration.json"
+
+# Global variables for model, classes, and threshold config
 model = None
 idx_to_class = {}
-device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+model_version = "v1"
+threshold = 0.5
+device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
+
+
+def load_config():
+    """Load calibrated threshold. Fall back to 0.35 if not calibrated."""
+    cal_path = Path(CALIBRATION)
+    if cal_path.exists():
+        with open(cal_path) as f:
+            cfg = json.load(f)
+        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V2)
+    # Fallback if V2 best weights exist but no calibration file
+    if Path(WEIGHTS_V2).exists():
+        return 0.35, WEIGHTS_V2
+    return 0.5, "weights/detector_best.pth"
 
 
 @app.on_event("startup")
 def startup_event():
     """Loads the model and class mapping on startup."""
-    global model, idx_to_class
+    global model, idx_to_class, threshold, model_version
     
-    if not WEIGHTS_PATH.exists():
-        print(f"❌  Error: Weights file not found at {WEIGHTS_PATH}. Please run training first!")
-        # We don't crash, but log loudly so the developer knows
-        return
+    threshold, weights_path = load_config()
+    weights_path = Path(weights_path)
+    
+    if not weights_path.exists():
+        # Try a general fallback
+        if Path("weights/detector_best.pth").exists():
+            weights_path = Path("weights/detector_best.pth")
+            model_version = "v1"
+            threshold = 0.5
+        else:
+            print(f"❌  Error: No weights files found. Please run training first!")
+            return
         
     try:
-        ckpt = torch.load(WEIGHTS_PATH, map_location=device)
-        model = AIDetector().to(device)
+        ckpt = torch.load(weights_path, map_location=device)
+        model_version = ckpt.get("model_version", "v1")
+        
+        if model_version == "v2":
+            from model.architecture_v2 import SentryEyeV2
+            model = SentryEyeV2().to(device)
+        else:
+            from model.architecture import AIDetector
+            model = AIDetector().to(device)
+            
         model.load_state_dict(ckpt["model_state"])
         model.eval()
         idx_to_class = {v: k for k, v in ckpt["class_to_idx"].items()}
-        print(f"✅  Model loaded successfully on {device} (Class mapping: {idx_to_class})")
+        print(f"✅  Model {model_version} loaded successfully on {device} (Class mapping: {idx_to_class})")
+        print(f"🎯  Calibrated Threshold: {threshold:.2f}")
     except Exception as e:
         print(f"❌  Error loading model: {e}")
 
@@ -67,7 +101,7 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
     Computes a Grad-CAM focus heatmap, blends it with the original image,
     and returns a base64 data URL.
     """
-    global model
+    global model, model_version
     if model is None:
         return ""
         
@@ -75,14 +109,24 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         # Clone tensor and enable gradients
         input_tensor = input_tensor.clone().detach().requires_grad_(True)
         
-        # Forward pass
-        features = model.backbone(input_tensor)
-        features.retain_grad()
-        
-        pooled = model.pool(features)
-        flat = pooled.flatten(1)
-        out = model.head(flat)
-        
+        if model_version == "v2":
+            # Forward pass V2
+            features = model.get_spatial_features(input_tensor)
+            features.retain_grad()
+            
+            sp = model.spatial_pool(features).flatten(1)
+            fr = model.freq_branch(input_tensor)
+            fused = torch.cat([sp, fr], dim=1)
+            out = model.head(fused)
+        else:
+            # Forward pass V1
+            features = model.backbone(input_tensor)
+            features.retain_grad()
+            
+            pooled = model.pool(features)
+            flat = pooled.flatten(1)
+            out = model.head(flat)
+            
         # Class score
         score = out[0, pred_idx]
         
@@ -143,7 +187,7 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
 @app.post("/api/predict")
 async def predict_image(file: UploadFile = File(...)):
     """Accepts an image upload, returns predictions and a Grad-CAM overlay."""
-    global model, idx_to_class
+    global model, idx_to_class, threshold
     
     if model is None:
         return JSONResponse(
@@ -168,13 +212,28 @@ async def predict_image(file: UploadFile = File(...)):
         with torch.no_grad():
             out = model(input_tensor)
             probs = F.softmax(out, dim=1)[0]
-            pred_idx = out.argmax(dim=1).item()
             
-        pred_class = idx_to_class[pred_idx]
-        confidence = probs[pred_idx].item()
+        ai_idx = 0 if idx_to_class.get(0) == "ai" else 1
+        real_idx = 1 - ai_idx
         
+        ai_p = probs[ai_idx].item()
+        real_p = probs[real_idx].item()
+        
+        # Determine prediction class using the calibrated threshold
+        if ai_p >= threshold:
+            pred_class = "ai"
+            pred_idx = ai_idx
+            confidence = ai_p
+        else:
+            pred_class = "real"
+            pred_idx = real_idx
+            confidence = real_p
+            
         # Prepare breakdown dictionary
-        breakdown = {idx_to_class[i]: float(probs[i]) for i in range(len(idx_to_class))}
+        breakdown = {
+            "ai": ai_p,
+            "real": real_p
+        }
         
         # Generate visual explanation (Grad-CAM)
         gradcam_url = generate_gradcam_overlay(img_pil, input_tensor, pred_idx)

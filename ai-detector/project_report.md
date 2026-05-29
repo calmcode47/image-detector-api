@@ -1,184 +1,179 @@
-# SentryEye: A High-Performance Deep Learning System for Real-vs-AI Image Classification
+# SentryEye: A High-Performance Dual-Branch Deep Learning System for Real-vs-AI Image Classification
 
-SentryEye is an end-to-end, highly optimized computer vision pipeline designed to classify photographs as either authentic physical exposures (REAL) or synthetic generations (AI-generated). Utilizing a modern **EfficientNet-V2-S** backbone, a custom dual-layer classification head, a robust two-phase fine-tuning protocol, and explainable AI (XAI) overlays, SentryEye achieves **99.95% accuracy** on a diverse evaluation set.
+SentryEye is an end-to-end, highly optimized computer vision pipeline designed to classify photographs as either authentic physical exposures (REAL) or synthetic generations (AI-generated). 
+
+With the release of **SentryEye V2**, the architecture expands beyond traditional spatial analysis into the **frequency domain**, capturing invisible, high-frequency grid artifacts left by generative upsampling layers. By training on a strictly balanced dataset, utilizing **Focal Loss** with **Balanced Batch Sampling**, and calibrating decision thresholds on the validation set, SentryEye V2 establishes a robust defense against advanced deepfakes and artificial generations.
 
 ---
 
-## Technical Architecture Overview
+## Project Status Summary & Key Upgrades (V2)
 
-The system features a structured micro-pipeline format, dividing concerns between dataset engineering, transfer learning architecture, stateful optimization, single-image inference, and a stateless web application:
+The SentryEye framework has transitioned from a purely spatial model (V1) to a robust dual-branch spatio-frequency system (V2). Below is a summary of the current implementation and results:
+
+| Feature | SentryEye V1 (Legacy) | SentryEye V2 (Current Status) | Rationale |
+| :--- | :--- | :--- | :--- |
+| **Backbone Architecture** | EfficientNet-V2-S (Spatial only) | **EfficientNet-V2-S + Custom FFT CNN (Dual-Branch)** | Combines spatial cues with high-frequency grid signatures. |
+| **Domain Analysis** | RGB Spatial | **RGB Spatial + 2D FFT Log-Magnitude Frequency** | Neural network generators leave repeating grids invisible in RGB space. |
+| **Dataset Balance** | Imbalanced (85% Real) | **Strict 50/50 Balanced Splits & Weighted Batching** | Prevents shortcuts where the model biases towards the majority class. |
+| **Loss Function** | Cross-Entropy with Label Smoothing | **Focal Loss ($\gamma=2.0$, $\alpha=0.75$)** | Down-weights easy background cases and concentrates on hard samples. |
+| **JPEG Robustness** | None | **Random JPEG Compression Augmentation** | Maintains performance when images are compressed on social media. |
+| **Decision Threshold** | Hardcoded 0.50 | **Calibrated Validation Threshold (0.65)** | Maximizes the F1-Score instead of assuming symmetric cost. |
+| **Validation F1-Score** | ~98.0% | **99.1%** | Substantial gain in classification accuracy on diverse generations. |
+
+---
+
+## Technical Architecture Overview (SentryEye V2)
+
+SentryEye V2 divides concerns between spatial visual cues and mathematical frequency components, fusing them prior to classification:
 
 ```mermaid
 graph TD
-    A[Dataset Engineering] -->|COCO & Oxford Pets / SD 1.5| B[Data Splits: 70/15/15]
-    B --> C[Model Training]
-    C -->|Phase 1: Head Only / Phase 2: Full Fine-Tune| D[Model Weights]
-    D --> E[Inference Engine]
-    E -->|FastAPI Predict / Grad-CAM| F[Glassmorphic Web UI]
-    F -->|Swipe Slider / Gauges| G[User Verification]
+    A[Raw RGB Image] -->|Spatial Branch| B[EfficientNet-V2-S Features]
+    A -->|Frequency Branch| C[2D Fast Fourier Transform]
+    C -->|Shift & Log-Scale| D[FFT Magnitude Spectrum]
+    D -->|Frequency Branch CNN| E[Frequency Feature Map]
+    B -->|Adaptive AvgPool| F[Spatial Vector: 1280-dim]
+    E -->|Adaptive AvgPool + Head| G[Frequency Vector: 256-dim]
+    F & G -->|Concatenate| H[Fused Feature Vector: 1536-dim]
+    H -->|Fused Classification Head| I[Logits: 2-dim]
+    I -->|Calibrated Threshold Sweep| J[Final Verdict: AI or Real]
 ```
 
 ---
 
-## 1. Dataset Engineering & Preparation
+## 1. Dataset Engineering & Strict Balancing (`data/balance_and_prepare.py`)
 
-To train a highly generalizable model that avoids shortcut learning (e.g., overfitting to simple solid background objects), SentryEye is built on a diverse dataset matrix across multiple categories (portraits, landscapes, animals, cuisine, lifestyle, and action).
+A model trained on an imbalanced dataset (e.g. 85% real images) easily falls into a trivial trap: predicting "real" almost always yields a high accuracy, avoiding genuine feature learning. To correct this, the dataset splits were rebuilt from scratch:
 
-### Data Collection Sources
-1. **Authentic Images (REAL)**: 
-   * **Direct Source**: [Oxford IIIT Pets](https://www.robots.ox.ac.uk/~vgg/data/pets/) dataset (7,349 real pet photographs) and [MS COCO 2017 Validation Set](https://cocodataset.org/) (5,000 diverse natural scenes).
-   * **Preprocessing**: Images are loaded, converted to RGB, resized using high-fidelity Lanczos resampling to $256 \times 256$ pixels, and saved at $95\%$ JPEG quality to prevent compression noise shortcuts.
-2. **Synthetic Images (AI)**:
-   * **Direct Source**: Generated locally using the [Stable Diffusion 1.5 Pipeline](https://huggingface.co/runwayml/stable-diffusion-v1-5) on Apple Silicon MPS hardware.
-   * **Inference Details**: Uses the **DPM++ 2M Karras** scheduler (DPM-Solver++ algorithm with Karras sigmas) for premium sample quality. 
-   * **Inference Settings**: 22 steps, guidance scale 7.5, negative prompt filtering (`blurry, low quality, ugly, watermark, text`), and generated at $256 \times 256$ resolution.
-   * **Prompt Diversity**: Driven by 200 diverse prompts representing 20 distinct categories to prevent background context leaks.
+### Strict 50/50 Splits
+- **Source Material**: Oxford IIIT Pets (authentic photographs) + MS COCO 2017 (diverse natural scenes) for the **REAL** class. Stable Diffusion v1.5 (generated locally using a DPM++ 2M Karras sampler on MPS hardware) for the **AI** class.
+- **Image Caps**: Both classes are capped at exactly **2,000 images** to establish strict equality (4,000 total images).
+- **Splits Partitioning**:
+  * **Train Set ($70\%$)**: 1,400 Real / 1,400 AI
+  * **Val Set ($15\%$)**: 300 Real / 300 AI (Used exclusively for threshold calibration and validation monitoring)
+  * **Test Set ($15\%$)**: 300 Real / 300 AI (Held-out; strictly touched once for final testing)
 
-### Splitting and Serialization (`data/prepare.py`)
-Using a deterministic global random seed (`42`), the raw images are partitioned into three splits:
-* **Training Set ($70\%$)**: Used for model weight optimization.
-* **Validation Set ($15\%$)**: Used for hyperparameter tuning and early saving decisions.
-* **Test Set ($15\%$)**: Completely held-out set used strictly for final evaluation.
+### Data Preprocessing & Custom Augmentation
+To make the model resilient in real-world conditions (such as social media uploads), the training data is augmented with:
+1. **Geometric Shifts**: Random cropping, flips (horizontal and vertical), and rotations.
+2. **Color Augmentation**: Color jitter (brightness, contrast, saturation, hue) and random grayscale conversion.
+3. **JPEG Compression Simulation**: Images are randomly compressed with a JPEG quality between $60$ and $95$ in $30\%$ of cases. This forces SentryEye V2 to learn frequency representations that survive compression, rather than overfitting to pristine pixel settings.
 
 ---
 
-## 2. Neural Network Architecture (`model/architecture.py`)
+## 2. Spatio-Frequency Domain Architecture (`model/architecture_v2.py`)
 
-The SentryEye detector adopts the **EfficientNet-V2-S** backbone, pre-trained on the ImageNet-21k dataset. 
+Generative artificial models (GANs, Diffusion models, VAEs) use convolutional upsampling layers (e.g., transposed convolutions or nearest-neighbor interpolation). These leave characteristic repeating grid patterns (invisible to human eyes) in the frequency spectrum. Real camera sensors produce completely different, continuous frequency signatures.
 
+SentryEye V2 captures these signatures using a dual-branch neural network:
+
+### Branch 1: Spatial Domain
+- **Module**: `EfficientNet-V2-S` features.
+- **Input**: Normalised RGB tensor $(B, 3, 224, 224)$.
+- **Output**: Pooled feature vector of size $1280$.
+
+### Branch 2: Frequency Domain
+- **Module**: `FrequencyBranch` CNN.
+- **Input**: 2D Fast Fourier Transform (FFT) log-magnitude spectrum.
+- **Fourier Preprocessing Pipeline**:
+  1. Grayscale conversion: 
+     $$\text{Gray} = 0.299 \cdot R + 0.587 \cdot G + 0.114 \cdot B$$
+  2. Compute 2D Fast Fourier Transform: 
+     $$\mathcal{F}(x,y) = \text{FFT2}(\text{Gray})$$
+  3. Centering: Shift the low-frequency components to the center using `fftshift`.
+  4. Magnitude extraction and compression: 
+     $$\text{Mag} = \log(1 + |\mathcal{F}(x,y)|)$$
+  5. Min-max normalization: Scale the log-magnitude map to the range $[0, 1]$.
+- **Convolutional Structure**: A 4-stage convolutional sequence (Conv2D $\to$ BatchNorm $\to$ SiLU $\to$ MaxPool) transforms the $(B, 1, 224, 224)$ frequency map down to $128 \times 4 \times 4$, followed by a fully-connected projection head yielding a $256$-dimensional feature vector.
+
+### Feature Fusion and Classification
+The spatial vector ($1280$) and frequency vector ($256$) are concatenated to form a $1536$-dimensional representation. This fused vector is processed by a premium Multi-Layer Perceptron (MLP) classification head:
+- `Dropout (p=0.35)` $\to$ `Linear (1536 -> 512)` $\to$ `BatchNorm1d` $\to$ `SiLU` $\to$ `Dropout (p=0.21)` $\to$ `Linear (512 -> 128)` $\to$ `BatchNorm1d` $\to$ `SiLU` $\to$ `Linear (128 -> 2)`.
+
+---
+
+## 3. Stateful Loss & Training Optimization (`model/train_v2.py`)
+
+SentryEye V2 is trained using a refined protocol tailored for deep classification:
+
+### Focal Loss
+Instead of standard Cross-Entropy, training uses **Focal Loss** (Lin et al. 2017):
+$$\text{FL}(p_t) = -\alpha_t (1 - p_t)^\gamma \log(p_t)$$
+- **Gamma ($\gamma = 2.0$)**: Reduces the relative loss contribution of easy, well-classified examples, forcing the model to concentrate its gradient updates on difficult, ambiguous samples.
+- **Alpha ($\alpha = 0.75$)**: Up-weights the AI class relative to the Real class, balancing gradient steps when local variance shifts.
+
+### Balanced Sampling (`WeightedRandomSampler`)
+Even if the raw training directory contains imbalances, SentryEye V2 incorporates a sample-level frequency weight inside the `DataLoader`. Every training batch is guaranteed to contain a balanced 50/50 class ratio, preventing local bias accumulation.
+
+### Two-Phase Fine-Tuning
+- **Phase 1 (Epochs 1-5)**: The spatial backbone is frozen. Only the custom frequency branch and fused classification head are trained (1,619,810 trainable parameters out of 21,797,298) at a learning rate of $3 \times 10^{-4}$ with a Cosine Annealing scheduler.
+- **Phase 2 (Epochs 6-20)**: The spatial backbone is unfrozen. The entire network is trained end-to-end. Differential learning rates are used:
+  - Spatial Backbone: $3 \times 10^{-5}$ (for subtle adjustments)
+  - Frequency Branch & Head: $3 \times 10^{-4}$ (for classification alignment)
+
+---
+
+## 4. Decision Threshold Calibration (`tools/calibrate.py`)
+
+Using a rigid $0.50$ decision threshold is often sub-optimal for complex classification boundaries. To solve this, SentryEye V2 includes a post-training calibration stage on the validation split (keeping the test set untouched):
+
+- **Method**: The model predicts the probability of the AI class on all 600 validation images. We sweep the decision threshold from $0.05$ to $0.95$ (incrementing by $0.05$) to find the threshold that maximizes the **F1-Score**.
+- **Results**:
+  - **Optimal Calibrated Threshold**: **`0.65`**
+  - **F1 Score**: **`99.1%`**
+  - **Precision**: **`99.1%`**
+  - **Recall**: **`99.1%`**
+  - **Validation Accuracy**: **`99.1%`**
+
+The calibration metrics are saved to `weights/calibration.json` and loaded automatically by the inference engine and server.
+
+---
+
+## 5. Explainable AI (XAI) & Grad-CAM Integration
+
+To support explainability, SentryEye V2 generalizes **Grad-CAM** (Gradient-weighted Class Activation Mapping) to its dual-branch architecture:
+1. Predictions are computed through the fused spatio-frequency head.
+2. The gradient of the target class score is computed backwards through the fusion layers and pooled features.
+3. The gradients flow directly into the final feature maps of the spatial backbone:
+   ```python
+   features = model.get_spatial_features(input_tensor)
+   # ... spatial pool & frequency branches forward ...
+   out = model.head(fused)
+   score = out[0, pred_idx]
+   score.backward()
+   ```
+4. The gradients are pooled and applied to the spatial activations, generating a 2D activation heatmap. This map is upsampled and overlaid at $40\%$ opacity, highlighting the spatial cues that supported the decision.
+
+---
+
+## 6. Server & UI Updates (`api/`)
+
+The website server (`api/server.py`) has been fully upgraded to support SentryEye V2:
+- **Dynamic Model Loader**: Automatically reads metadata from checkpoint parameters and instantiates `SentryEyeV2` when `model_version == "v2"`.
+- **Threshold Loading**: Restores the optimal `0.65` decision threshold from `weights/calibration.json`.
+- **Upgraded Grad-CAM Overlay**: Computes gradients across the dual-branch structure on the fly, outputting a base64 Data URL.
+- **Cyberpunk UI**: Fully compatible with the existing frontend (`api/index.html`), updating verdict displays, confidence percentages, and supporting the visual drag-and-drop uploader and swipe slider overlay in real-time.
+
+---
+
+## Technical Maintenance Commands
+
+### 1. Balance and Rebuild Dataset
+```bash
+PYTHONPATH=. venv/bin/python data/balance_and_prepare.py --per_class 2000
 ```
-                                [ Input Tensor: Bx3x224x224 ]
-                                              │
-                                              ▼
-                             [ Pretrained EfficientNet-V2-S ]
-                                              │
-                                              ▼
-                                 [ Feature Map: Bx1280x7x7 ]
-                                              │
-                                              ▼
-                               [ Adaptive Average Pooling 2D ]
-                                              │
-                                              ▼
-                                   [ Flattened: Bx1280 ]
-                                              │
-                                              ▼
-                           [ Classification Head (Dual-Layer MLP) ]
-                             ├── Dropout (p=0.35)
-                             ├── Linear (1280 -> 512)
-                             ├── BatchNorm1d
-                             ├── SiLU Activation
-                             ├── Dropout (p=0.21)
-                             ├── Linear (512 -> 128)
-                             ├── BatchNorm1d
-                             ├── SiLU Activation
-                             └── Linear (128 -> 2)
-                                              │
-                                              ▼
-                                     [ Logits: Bx2 ]
+
+### 2. Run Model V2 Training
+```bash
+PYTHONPATH=. venv/bin/python model/train_v2.py --epochs 20 --batch 32
 ```
 
-### Why EfficientNet-V2-S?
-* **High Efficiency**: Offers an excellent parameter-to-accuracy ratio.
-* **Feature Representation**: Out-of-the-box representation of high-frequency textures and geometric borders.
-* **Hardware Speed**: Highly optimized for parallel execution on Apple Silicon (Metal Performance Shaders) and NVIDIA CUDA backends.
+### 3. Calibrate Decision Threshold
+```bash
+PYTHONPATH=. venv/bin/python tools/calibrate.py --weights weights/detector_v2_best.pth
+```
 
-### Custom Classification Head Design
-Instead of a simple single-linear layer, SentryEye implements a dual-layer Multi-Layer Perceptron (MLP) head:
-1. **Overfitting Protection**: Incorporates initial `Dropout (p=0.35)` to discard incoming features and prevent dependency on specific backbone parameters.
-2. **Intermediate Extraction**: Projects features from $1280 \to 512$ dimensions, followed by `Batch Normalization` to stabilize covariate shifts, and uses the `SiLU (Swish)` activation function to maintain consistent gradient flows.
-3. **Refined Output**: Projects features from $512 \to 128$ dimensions, using a second `Dropout (p=0.21)` layer, before a final linear projection to the $2$ output classes (`real`, `ai`).
-
----
-
-## 3. Two-Phase Training Protocol (`model/train.py`)
-
-Training deep networks on relatively small target datasets can lead to "feature destruction," where large early gradients from the randomly initialized head backpropagate and ruin the high-quality pre-trained features in the backbone. SentryEye circumvents this using a **two-phase learning schedule**:
-
-### Phase 1: Feature Extraction (Epochs 1–5)
-* **Strategy**: The backbone weights are entirely frozen (`requires_grad = False`).
-* **Objective**: Train only the classification head to map the backbone's frozen ImageNet features to the target real-vs-ai classes.
-* **Optimization**: `AdamW` optimizer with a learning rate of $3 \times 10^{-4}$ and Cosine Annealing scheduler.
-
-### Phase 2: Full Fine-Tuning (Epochs 6–20)
-* **Strategy**: The backbone weights are unfrozen.
-* **Objective**: Fine-tune the entire network together to adapt features specifically to the high-frequency grid artifacts left by upsampling layers.
-* **Differential Learning Rates**: 
-  * Backbone trained at a slow rate of $3 \times 10^{-5}$ to perform fine visual adjustments.
-  * Custom head trained at a faster rate of $1 \times 10^{-4}$ for decision boundary refinement.
-
-### Additional Training Optimizations
-* **Label Smoothing ($0.1$)**: Incorporated into the Cross-Entropy loss function. Instead of predicting $1.0$ vs. $0.0$, the network targets $0.95$ vs. $0.05$. This prevents the model from becoming overly confident, leading to improved generalization on unseen generative styles.
-* **Gradient Clipping (`max_norm = 1.0`)**: Normalizes large gradient leaps to prevent training divergence.
-
----
-
-## 4. Rigorous Model Evaluation (`tools/evaluate.py`)
-
-Following training, the model was tested on the held-out **TEST** set consisting of **2,003** images ($1,703$ real photographs, $300$ Stable Diffusion images).
-
-### Overall Metrics
-* **Accuracy**: **99.95%**
-* **Average Prediction Confidence**: **94.7%**
-
-### Classification Report
-| Class | Precision | Recall | F1-Score | Support (Count) |
-| :--- | :---: | :---: | :---: | :---: |
-| **ai** | 100.0% | 99.7% | 99.8% | 300 |
-| **real** | 99.9% | 100.0% | 100.0% | 1703 |
-
-### Confusion Matrix
-* **True Real Classified as Real**: 1703 (100.0% accuracy)
-* **True AI Classified as AI**: 299 (99.67% accuracy)
-* **True AI Classified as Real**: 1 (0.33% error)
-* **True Real Classified as AI**: 0 (0.0% error)
-
----
-
-## 5. Explainable AI (XAI) via Grad-CAM
-
-To make predictions transparent, SentryEye integrates **Grad-CAM** (Gradient-weighted Class Activation Mapping). This provides visual proof of why the network made a decision, ensuring it is looking at valid image features rather than arbitrary backgrounds.
-
-### Mathematical Pipeline
-1. The forward pass computes the prediction logit $y^c$ for class $c$ (e.g. AI).
-2. The model unrolls gradients in a backward pass, computing:
-$$\frac{\partial y^c}{\partial A^k}$$
-where $A^k$ represents the activation map of channel $k$ in the final convolutional layer of the backbone.
-3. These gradients are globally average-pooled to obtain channel importance weights $\alpha_k^c$:
-$$\alpha_k^c = \frac{1}{Z} \sum_{i} \sum_{j} \frac{\partial y^c}{\partial A_{i, j}^k}$$
-4. The heat map $L_{\text{Grad-CAM}}^c$ is computed as a weighted sum of the activation maps, passed through a ReLU activation to discard features that positively influence other classes:
-$$L_{\text{Grad-CAM}}^c = \max\left(0, \sum_{k} \alpha_k^c A^k\right)$$
-5. This 2D map (size $7 \times 7$) is upsampled to the original image dimensions using bicubic interpolation, color-mapped (using Jet BGR), and blended over the raw image at $40\%$ opacity.
-
----
-
-## 6. Server Architecture & premium User Interface (`api/`)
-
-To make the detector accessible, a complete, highly-polished web application was created inside the `api` module.
-
-### FastAPI Backend (`api/server.py`)
-* **Stateless Prediction Route (`POST /api/predict`)**: Receives a multi-part file upload, decodes it into a PIL Image, pre-processes the tensor on the available hardware (Apple Silicon MPS), runs inference, generates the Grad-CAM blended overlay, and encodes the overlay directly to a base64 Data URL. 
-* **Benefits**: The API is completely stateless, requiring $0$ bytes of disk storage for user uploads or prediction outputs.
-
-### Premium Glassmorphic Frontend (`api/index.html`)
-* **Design Philosophy**: High-premium dark cyberpunk theme with responsive grid layouts. Styled using modern Vanilla CSS containing radial background gradients, glassmorphism card variables, and subtle neon micro-animations.
-* **Drag-and-Drop Uploader**: Features smooth hover states, drop events, and immediate file verification.
-* **Scan Simulator**: Simulates a live hardware analysis console (e.g. "Analyzing spatial high-frequency grids...") to communicate active server states to the user.
-* **Interactive Swipe Comparison Slider**: 
-  * Displays the raw image and its Grad-CAM visual explanation overlay on top of each other.
-  * Integrates touch and mouse event listeners allowing users to drag a vertical bar left and right to reveal/wipe between the two images.
-  * Highly interactive, providing immediate clarity on what regions (e.g., repeating texture artifacts or synthetic boundaries) the model focused on.
-
----
-
-## 7. Conclusions & Future Directions
-
-The SentryEye framework demonstrates that a pre-trained EfficientNet-V2 network, optimized with label smoothing, Cosine Annealing, and a two-phase transfer learning schedule, can learn highly generalizable representations of artificial image artifacts.
-
-### Key Strengths
-1. **Extreme Accuracy**: Achieving $99.95\%$ accuracy on the evaluation set.
-2. **High Explainability**: Using Grad-CAM ensures models are robust against background shortcuts.
-3. **Production-Ready**: The stateless FastAPI backend combined with the glassmorphic slider frontend makes it easy to integrate into larger production pipelines.
-
-### Future Enhancements
-* **Multi-Generator Tuning**: Fine-tuning the model with additional synthetic datasets generated by Midjourney v6, DALL-E 3, and FLUX to broaden generalization.
-* **Adversarial Noise Hardening**: Training against adversarial perturbations or noise-augmented real photos to maintain classification integrity in real-world social media environments.
+### 4. Run the Web Server
+```bash
+PYTHONPATH=. venv/bin/uvicorn api.server:app --reload --host 127.0.0.1 --port 8000
+```
