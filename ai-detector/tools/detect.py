@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 MEAN = [0.485, 0.456, 0.406]
 STD  = [0.229, 0.224, 0.225]
 
-WEIGHTS_V2  = "weights/detector_v2_best.pth"
+WEIGHTS_V3  = "weights/detector_v3_best.pth"
 CALIBRATION = "weights/calibration.json"
 
 
@@ -32,22 +32,26 @@ def load_config():
     if cal_path.exists():
         with open(cal_path) as f:
             cfg = json.load(f)
-        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V2)
-    return 0.35, WEIGHTS_V2
+        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V3)
+    return 0.35, WEIGHTS_V3
 
 
 def load_model(weights_path: str, device):
     ckpt    = torch.load(weights_path, map_location=device)
     version = ckpt.get("model_version", "v1")
-    if version == "v2":
+
+    if version == "v3":
+        from model.architecture_v3 import SentryEyeV3
+        model = SentryEyeV3()
+    elif version == "v2":
         from model.architecture_v2 import SentryEyeV2
         model = SentryEyeV2()
     else:
         from model.architecture import AIDetector
         model = AIDetector()
+
     model.load_state_dict(ckpt["model_state"])
-    model.to(device).eval()
-    return model, {v: k for k, v in ckpt["class_to_idx"].items()}
+    return model.to(device).eval(), {v: k for k, v in ckpt["class_to_idx"].items()}
 
 
 def predict(image_path: str, model, device, threshold: float) -> dict:

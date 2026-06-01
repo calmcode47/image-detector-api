@@ -36,7 +36,7 @@ def load_model(weights_path: str, device):
     ckpt     = torch.load(weights_path, map_location=device)
     version  = ckpt.get("model_version", "v1")
 
-    if version == "v2":
+    if version in ["v2", "v3"]:
         from model.architecture_v2 import SentryEyeV2
         model = SentryEyeV2().to(device)
     else:
@@ -125,7 +125,7 @@ def calibrate(weights_path: str):
         "threshold":      best_threshold,
         "best_f1":        round(best_f1 * 100, 2),
         "weights":        weights_path,
-        "model_version":  "v2",
+        "model_version":  version,
         "calibration_results": results,
     }
     Path("weights").mkdir(exist_ok=True)

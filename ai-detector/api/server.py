@@ -80,7 +80,7 @@ def startup_event():
         ckpt = torch.load(weights_path, map_location=device)
         model_version = ckpt.get("model_version", "v1")
         
-        if model_version == "v2":
+        if model_version in ["v2", "v3"]:
             from model.architecture_v2 import SentryEyeV2
             model = SentryEyeV2().to(device)
         else:
@@ -109,7 +109,7 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         # Clone tensor and enable gradients
         input_tensor = input_tensor.clone().detach().requires_grad_(True)
         
-        if model_version == "v2":
+        if model_version in ["v2", "v3"]:
             # Forward pass V2
             features = model.get_spatial_features(input_tensor)
             features.retain_grad()

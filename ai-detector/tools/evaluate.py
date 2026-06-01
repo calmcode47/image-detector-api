@@ -37,8 +37,13 @@ STD  = [0.229, 0.224, 0.225]
 
 
 def load_model(weights_path: str, device):
-    ckpt  = torch.load(weights_path, map_location=device)
-    model = AIDetector().to(device)
+    ckpt    = torch.load(weights_path, map_location=device)
+    version = ckpt.get("model_version", "v1")
+    if version in ["v2", "v3"]:
+        from model.architecture_v2 import SentryEyeV2
+        model = SentryEyeV2().to(device)
+    else:
+        model = AIDetector().to(device)
     model.load_state_dict(ckpt["model_state"])
     model.eval()
     idx_to_class = {v: k for k, v in ckpt["class_to_idx"].items()}
