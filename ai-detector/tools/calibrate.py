@@ -45,13 +45,13 @@ def load_model(weights_path: str, device):
 
     model.load_state_dict(ckpt["model_state"])
     model.eval()
-    return model, {v: k for k, v in ckpt["class_to_idx"].items()}
+    return model, version, {v: k for k, v in ckpt["class_to_idx"].items()}
 
 
 def calibrate(weights_path: str):
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
-    model, idx_to_class = load_model(weights_path, device)
+    model, version, idx_to_class = load_model(weights_path, device)
 
     tf = transforms.Compose([
         transforms.Resize((224, 224)),
