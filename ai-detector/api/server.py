@@ -174,11 +174,11 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         # Blend: 60% original image, 40% heatmap color
         overlay = cv2.addWeighted(orig_bgr, 0.6, heatmap_color, 0.4, 0)
         
-        # Encode as JPEG bytes and convert to base64 string
-        _, encoded_img = cv2.imencode(".jpg", overlay)
+        # Encode as PNG bytes and convert to base64 string
+        _, encoded_img = cv2.imencode(".png", overlay)
         b64_data = base64.b64encode(encoded_img).decode("utf-8")
         
-        return f"data:image/jpeg;base64,{b64_data}"
+        return f"data:image/png;base64,{b64_data}"
     except Exception as e:
         print(f"⚠️  Error in Grad-CAM generation: {e}")
         return ""
@@ -241,9 +241,13 @@ async def predict_image(file: UploadFile = File(...)):
         # Return response
         return {
             "prediction": pred_class,
+            "verdict": pred_class,
             "confidence": confidence,
             "breakdown": breakdown,
+            "ai_probability": ai_p,
+            "real_probability": real_p,
             "gradcam": gradcam_url,
+            "gradcam_image": gradcam_url,
             "success": True
         }
         
@@ -267,3 +271,12 @@ def read_root():
         
     with open(html_path, "r", encoding="utf-8") as f:
         return f.read()
+
+
+@app.get("/api/status")
+def get_status():
+    global model, device
+    return {
+        "model_loaded": model is not None,
+        "device": str(device)
+    }
