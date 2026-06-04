@@ -8,7 +8,7 @@ With the release of **SentryEye V3**, the system achieves maximum generalization
 
 ## Project Status Summary & Key Upgrades
 
-The SentryEye framework has transitioned from a purely spatial model (V1) to a robust dual-branch spatio-frequency system (V2), and finally to a highly generalized multi-generator detector (V3). Below is a comparative overview of the current status:
+The SentryEye framework has transitioned from a purely spatial model (V1) to a robust dual-branch spatio-frequency system (V2), and finally to a highly generalized multi-generator detector (V3). With the completion of Phase 8, the codebase has been production-hardened, backed by a comprehensive unit testing suite, and protected by a fully automated CI/CD pipeline. Below is a comparative overview of the current status:
 
 | Feature | SentryEye V1 (Legacy) | SentryEye V2 (Intermediate) | SentryEye V3 (Latest / Current Status) | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
@@ -218,6 +218,27 @@ PYTHONPATH=. venv/bin/python tools/calibrate.py --weights weights/detector_v3_be
 PYTHONPATH=. venv/bin/python -m uvicorn api.server:app --reload --host 127.0.0.1 --port 8000
 ```
 
+### 5. Run Automated Unit Tests
+```bash
+# Run all tests
+PYTHONPATH=. venv/bin/pytest tests/ -v
+
+# Run architecture tests (excluding weight loading)
+PYTHONPATH=. venv/bin/pytest tests/test_architecture.py -v -k "not weight_loading"
+
+# Run data pipeline tests
+PYTHONPATH=. venv/bin/pytest tests/test_data_pipeline.py -v
+
+# Run API tests
+PYTHONPATH=. venv/bin/pytest tests/test_api.py -v
+```
+
+### 6. Run Code Linter (flake8)
+```bash
+pip install flake8
+venv/bin/flake8 model/ api/ tools/ --max-line-length=100 --ignore=E501,W503
+```
+
 ---
 
 ## 7. Comprehensive System Audit & Test Results
@@ -320,28 +341,28 @@ The following improvements are identified to transition SentryEye from a researc
 
 ### 8.8 Test Suite & CI/CD
 
-| Issue | Impact | Recommendation |
-| :--- | :--- | :--- |
-| Zero automated unit tests | Regressions go undetected | Add `pytest` suite: model architecture, API endpoints, data pipeline |
-| No CI/CD pipeline | Manual deployment workflow | Add GitHub Actions: lint → test → build → deploy |
-| No integration test for full predict flow | End-to-end failures caught only in production | Add Playwright or Cypress test: upload → predict → verify verdict |
-| No regression benchmark | Model improvements not measurable | Save test set predictions per version; diff F1/accuracy across releases |
+| Issue / Feature | Status | Details / Implementation |
+| :--- | :---: | :--- |
+| **Automated Unit Tests** | ✅ Implemented | Full `pytest` suite added under `tests/` covering model architecture, data pipeline, and API endpoints. |
+| **GitHub Actions CI/CD** | ✅ Implemented | `.github/workflows/ci.yml` runs tests (Python 3.11, flake8 linting) and frontend builds (Node.js 20, TypeScript checks) on every push/PR. |
+| No integration test for full predict flow | Proposed (P2) | End-to-end tests using Playwright/Cypress for upload → predict validation. |
+| No regression benchmark | Proposed (P2) | Track test set predictions per model release; diff metrics across versions. |
 
 ---
 
 ## 9. Priority Implementation Roadmap
 
-| Priority | Category | Effort | Item |
-| :---: | :--- | :---: | :--- |
-| **P0** | Security | Low | Add `weights_only=True` to all `torch.load()` calls |
-| **P0** | Security | Low | Add CORS middleware and file size limits |
-| **P0** | Reliability | Low | Round confidence values; fix calibration report mismatch |
-| **P1** | Testing | Medium | Add `pytest` test suite (architecture, API, data pipeline) |
-| **P1** | Performance | Medium | Make Grad-CAM optional; add async inference |
-| **P1** | Monitoring | Medium | Structured logging + prediction telemetry |
-| **P1** | Frontend | Medium | Deprecate `api/index.html`; unify on Vite SPA |
-| **P2** | DevOps | Medium | GitHub Actions CI/CD pipeline |
-| **P2** | Data | Medium | Perceptual hashing deduplication; download resume |
-| **P2** | Model | High | Full retrain with MixUp; benchmark against current V3 |
-| **P3** | Scale | High | Batched TTA inference; Prometheus metrics |
-| **P3** | Governance | Medium | Weight manifest; A/B model serving |
+| Priority | Category | Effort | Item | Status |
+| :---: | :--- | :---: | :--- | :---: |
+| **P0** | Security | Low | Add `weights_only=True` to all `torch.load()` calls | ✅ Completed |
+| **P0** | Security | Low | Add CORS middleware and file size limits | ✅ Completed |
+| **P0** | Reliability | Low | Round confidence values; fix calibration report mismatch | ✅ Completed |
+| **P1** | Testing | Medium | Add `pytest` test suite (architecture, API, data pipeline) | ✅ Completed |
+| **P1** | Performance | Medium | Make Grad-CAM optional; add async inference | ✅ Completed |
+| **P1** | Monitoring | Medium | Structured logging + prediction telemetry | ✅ Completed |
+| **P1** | Frontend | Medium | Deprecate `api/index.html`; unify on Vite SPA | ✅ Completed |
+| **P2** | DevOps | Medium | GitHub Actions CI/CD pipeline | ✅ Completed |
+| **P2** | Data | Medium | Perceptual hashing deduplication; download resume | Pending |
+| **P2** | Model | High | Full retrain with MixUp; benchmark against current V3 | Pending |
+| **P3** | Scale | High | Batched TTA inference; Prometheus metrics | Pending |
+| **P3** | Governance | Medium | Weight manifest; A/B model serving | Pending |
