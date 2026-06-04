@@ -37,3 +37,12 @@ ehthumbs.db
 .idea/
 *.swp
 *.swo
+
+# Coverage and test artifacts
+.coverage
+htmlcov/
+*.legacy
+
+# Node modules
+**/node_modules/
+dist/

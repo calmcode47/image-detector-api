@@ -217,3 +217,131 @@ PYTHONPATH=. venv/bin/python tools/calibrate.py --weights weights/detector_v3_be
 ```bash
 PYTHONPATH=. venv/bin/python -m uvicorn api.server:app --reload --host 127.0.0.1 --port 8000
 ```
+
+---
+
+## 7. Comprehensive System Audit & Test Results
+
+A full system-level verification was performed covering all critical subsystems.
+
+### Test Summary
+
+| Test Area | Status | Details |
+| :--- | :---: | :--- |
+| **Model Architecture** | ✅ Pass | `SentryEyeV3` builds (21.8M params), forward pass `(B,2)`, GradCAM features `(B,1280,7,7)` |
+| **Weight Loading** | ✅ Pass | `detector_v3_best.pth` loads cleanly — `val_acc=98.8%`, `model_version=v3` |
+| **Calibration Config** | ✅ Pass | `calibration.json` → threshold=0.50, temperature=0.3, 19 sweep entries |
+| **End-to-End Inference** | ✅ Pass | Solid-colour test image → verdict=REAL (73% real probability) |
+| **API Server Startup** | ✅ Pass | FastAPI boots, loads V3 model on MPS, serves `/api/status` and `/` |
+| **`/api/predict` Endpoint** | ✅ Pass | Multipart JPEG upload → JSON response w/ verdict, breakdown, GradCAM base64 |
+| **TTA Prediction** | ✅ Pass | AI image → 99.7% AI (6/6 votes, std=0.1%); COCO image → 99.0% Real (0/6 votes) |
+| **Held-Out Test Set** | ✅ Pass | **98.67% accuracy** — Precision 97.9%/99.5%, Recall 99.5%/97.9% (AI/Real) |
+| **Dataset Integrity** | ✅ Pass | Train: 1,750/1,750, Val: 375/375, Test: 375/375 (perfect 50/50 balance) |
+| **Frontend Build** | ✅ Pass | Vite production build exists in `frontend/dist/`, proxy configured to `:8000` |
+| **Training Logs** | ✅ Pass | 25 epochs logged, best epoch 19 (val_acc=98.8%), stable convergence |
+
+### Confusion Matrix (Held-Out Test Set — 750 Images)
+```text
+              Predicted AI    Predicted Real
+  True AI          373              2
+  True Real          8            367
+```
+
+---
+
+## 8. Productization Roadmap — Improvement Areas
+
+The following improvements are identified to transition SentryEye from a research prototype to a production-grade product:
+
+### 8.1 Error Handling & Input Validation
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| No file size limit on `/api/predict` | Memory exhaustion on large uploads | Add `MAX_UPLOAD_SIZE` check (e.g., 10 MB) before processing |
+| No image dimension validation | OOM on ultra-high-res inputs | Reject or auto-resize images exceeding 4096×4096 |
+| Missing CORS configuration | Frontend on different origin fails silently | Add `CORSMiddleware` with explicit allowed origins |
+| Grad-CAM failure silently returns `""` | User sees empty forensic map without explanation | Return structured error with `gradcam_error` field and user message |
+
+### 8.2 Data Pipeline Robustness
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| No integrity hash verification after download | Corrupted images enter training pipeline | Add SHA-256 checksums or pixel-level validation before saving |
+| Hard-coded image resize to 256×256 in downloaders | Lossy downscaling destroys frequency artifacts | Store originals in `data/raw/` and only resize during `balance_and_prepare` |
+| `download_real.py` has no resume capability | Network interruption requires restart from scratch | Track progress in a manifest JSON file for incremental downloads |
+| No duplicate detection across sources | COCO + Flickr + Pets may overlap | Implement perceptual hashing (pHash) for deduplication |
+
+### 8.3 Security & Deployment
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| `@app.on_event("startup")` is deprecated | Will break with newer FastAPI versions | Migrate to `lifespan` context manager pattern |
+| No rate limiting on `/api/predict` | Abuse or DDoS risk | Add `slowapi` or custom throttle (e.g., 30 requests/min per IP) |
+| API returns raw Python exception strings | Information leakage in production | Sanitise error messages; log full tracebacks server-side only |
+| No HTTPS enforcement | Data in transit is unprotected | Deploy behind reverse proxy (Nginx/Caddy) with TLS termination |
+| `torch.load()` without `weights_only=True` | Arbitrary code execution via pickle deserialization | Set `weights_only=True` in all `torch.load` calls |
+
+### 8.4 Scalability & Performance
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| Synchronous model inference blocks the event loop | API latency under concurrent load | Move inference to `asyncio.to_thread()` or use a background worker pool |
+| Grad-CAM computed on every request | Adds ~200ms overhead to each prediction | Make Grad-CAM optional (return only on `?explain=true` query param) |
+| No model caching or warm-up | First request after restart is slow | Add explicit warm-up pass during startup with a dummy tensor |
+| No batched inference for folder scans | TTA across 6 augments × N images is sequential | Batch augmented tensors for GPU throughput (up to 6× speedup) |
+
+### 8.5 Monitoring & Observability
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| No structured logging | Debugging production issues relies on `print()` | Adopt Python `logging` module with JSON formatter |
+| No prediction telemetry | Cannot detect model drift or false positive spikes | Log every prediction (hash, verdict, confidence, timestamp) to append-only file |
+| No health check beyond `/api/status` | Kubernetes/Docker liveness probes unavailable | Add `/api/health` returning model load state, memory usage, uptime |
+| No performance metrics | Cannot identify latency bottlenecks | Add Prometheus-compatible `/metrics` endpoint (inference time, request count) |
+
+### 8.6 Model Governance & Versioning
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| 8 weight files in `weights/` with no manifest | Unclear which file is authoritative | Create `weights/manifest.json` mapping version → file, accuracy, training date |
+| No A/B testing infrastructure | Cannot safely roll out improved models | Support `?model=v3` query parameter for staged rollouts |
+| Calibration sweep in report (§4) does not match `calibration.json` | Misleading documentation | Re-run `tools/calibrate.py` after every retraining and auto-update the report |
+| MixUp added to training but current best weights may predate it | Uncertain if deployed model benefits from MixUp | Retrain with MixUp from scratch and track the improvement delta |
+
+### 8.7 Frontend Hardening
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| No offline/error state for model unavailability | Users see blank output when backend is down | Add prominent "Backend Offline" banner with retry button |
+| Confidence displayed as raw float (`0.58119...`) | Unprofessional display | Round to 1 decimal in the API response before sending to frontend |
+| No loading skeleton for Grad-CAM image | Perceived lag during map render | Add shimmer placeholder while base64 image decodes |
+| React frontend and `api/index.html` both exist | Confusing dual-frontend setup | Deprecate `api/index.html`; serve Vite build via FastAPI `StaticFiles` |
+| No mobile responsive testing documented | Unknown mobile experience quality | Add viewport meta testing and media query audit |
+
+### 8.8 Test Suite & CI/CD
+
+| Issue | Impact | Recommendation |
+| :--- | :--- | :--- |
+| Zero automated unit tests | Regressions go undetected | Add `pytest` suite: model architecture, API endpoints, data pipeline |
+| No CI/CD pipeline | Manual deployment workflow | Add GitHub Actions: lint → test → build → deploy |
+| No integration test for full predict flow | End-to-end failures caught only in production | Add Playwright or Cypress test: upload → predict → verify verdict |
+| No regression benchmark | Model improvements not measurable | Save test set predictions per version; diff F1/accuracy across releases |
+
+---
+
+## 9. Priority Implementation Roadmap
+
+| Priority | Category | Effort | Item |
+| :---: | :--- | :---: | :--- |
+| **P0** | Security | Low | Add `weights_only=True` to all `torch.load()` calls |
+| **P0** | Security | Low | Add CORS middleware and file size limits |
+| **P0** | Reliability | Low | Round confidence values; fix calibration report mismatch |
+| **P1** | Testing | Medium | Add `pytest` test suite (architecture, API, data pipeline) |
+| **P1** | Performance | Medium | Make Grad-CAM optional; add async inference |
+| **P1** | Monitoring | Medium | Structured logging + prediction telemetry |
+| **P1** | Frontend | Medium | Deprecate `api/index.html`; unify on Vite SPA |
+| **P2** | DevOps | Medium | GitHub Actions CI/CD pipeline |
+| **P2** | Data | Medium | Perceptual hashing deduplication; download resume |
+| **P2** | Model | High | Full retrain with MixUp; benchmark against current V3 |
+| **P3** | Scale | High | Batched TTA inference; Prometheus metrics |
+| **P3** | Governance | Medium | Weight manifest; A/B model serving |

@@ -29,6 +29,28 @@ PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 sys.path.insert(0, str(PROJECT_ROOT))
 from model.architecture_v3 import build_model_v3, count_params
 
+def mixup_batch(imgs: torch.Tensor, labels: torch.Tensor,
+                alpha: float = 0.3):
+    """
+    MixUp augmentation: blends pairs of images and their labels.
+    This forces the model to learn smooth decision boundaries
+    instead of sharp ones, which reduces overconfident wrong predictions.
+    alpha controls blend strength: 0.3 = subtle, 1.0 = strong
+    """
+    if alpha <= 0:
+        return imgs, labels, labels, 1.0
+
+    lam = torch.distributions.Beta(alpha, alpha).sample().item()
+    lam = max(lam, 1 - lam)   # always blend more toward original
+
+    batch_size = imgs.size(0)
+    idx = torch.randperm(batch_size, device=imgs.device)
+
+    mixed_imgs   = lam * imgs + (1 - lam) * imgs[idx]
+    labels_a     = labels
+    labels_b     = labels[idx]
+    return mixed_imgs, labels_a, labels_b, lam
+
 DATA_DIR    = PROJECT_ROOT / "data/processed"
 WEIGHTS_DIR = PROJECT_ROOT / "weights"
 LOG_DIR     = PROJECT_ROOT / "logs"
@@ -129,8 +151,16 @@ def run_epoch(model, loader, criterion, optimizer,
     with torch.set_grad_enabled(is_train):
         for imgs, labels in tqdm(loader, desc=tag, leave=False):
             imgs, labels = imgs.to(device), labels.to(device)
-            out  = model(imgs)
-            loss = criterion(out, labels)
+            if is_train:
+                imgs_m, labels_a, labels_b, lam = mixup_batch(
+                    imgs, labels, alpha=0.3)
+                out  = model(imgs_m)
+                # MixUp loss = weighted combination of two class losses
+                loss = (lam * criterion(out, labels_a) +
+                        (1 - lam) * criterion(out, labels_b))
+            else:
+                out  = model(imgs)
+                loss = criterion(out, labels)
 
             if is_train:
                 optimizer.zero_grad()

@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from model.architecture_v2 import SentryEyeV2, build_model_v2, count_params
+from model.architecture_v2 import SentryEyeV2, build_model_v2, count_params, FrequencyBranch
 
 class SentryEyeV3(SentryEyeV2):
     """

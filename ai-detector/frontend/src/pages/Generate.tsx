@@ -143,7 +143,7 @@ export default function Generate() {
     const startTime = performance.now()
     
     try {
-      const res = await axios.post('/api/predict', formData, {
+      const res = await axios.post('/api/predict?explain=true', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
       const data = res.data
@@ -154,7 +154,7 @@ export default function Generate() {
       setTimeout(() => {
         setResult({
           verdict: data.prediction,
-          confidence: data.confidence,
+          confidence: data.confidence > 1.0 ? data.confidence / 100.0 : data.confidence,
           ai_probability: data.breakdown?.ai ?? 0,
           real_probability: data.breakdown?.real ?? 0,
           gradcam: data.gradcam,

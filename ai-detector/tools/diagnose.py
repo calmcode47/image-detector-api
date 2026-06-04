@@ -35,7 +35,7 @@ STD     = [0.229, 0.224, 0.225]
 def load_model():
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
-    ckpt  = torch.load(WEIGHTS, map_location=device)
+    ckpt  = torch.load(WEIGHTS, map_location=device, weights_only=True)
     model = AIDetector().to(device)
     model.load_state_dict(ckpt["model_state"])
     model.eval()

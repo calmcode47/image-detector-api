@@ -28,7 +28,7 @@ TEST = PROJECT_ROOT / "data/processed/test"
 
 
 def load_model(weights_path: str, device):
-    ckpt    = torch.load(weights_path, map_location=device)
+    ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
     version = ckpt.get("model_version", "v1")
     if version == "v3":
         from model.architecture_v3 import SentryEyeV3

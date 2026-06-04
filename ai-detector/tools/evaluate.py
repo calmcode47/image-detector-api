@@ -37,7 +37,7 @@ STD  = [0.229, 0.224, 0.225]
 
 
 def load_model(weights_path: str, device):
-    ckpt    = torch.load(weights_path, map_location=device)
+    ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
     version = ckpt.get("model_version", "v1")
     if version in ["v2", "v3"]:
         from model.architecture_v2 import SentryEyeV2

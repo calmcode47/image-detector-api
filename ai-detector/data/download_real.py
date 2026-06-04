@@ -18,6 +18,7 @@ import json
 import os
 import tarfile
 import urllib.request
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -127,10 +128,44 @@ def download_pets(count: int):
     print(f"  ✅  Saved {saved} Pets real images → {OUTPUT_DIR}")
 
 
+def download_flickr(count: int, image_size: int = 256):
+    """
+    Downloads Flickr30k images — professional photography.
+    These include studio portraits, product shots, events.
+    Exactly the type of 'too clean' real images that trigger false positives.
+    """
+    from datasets import load_dataset
+
+    print(f"\n📸  Flickr30k — Professional photography ({count} images)")
+    print("    Source: HuggingFace lmms-lab/flickr30k (open, no login)\n")
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    ds      = load_dataset("lmms-lab/flickr30k", split="test", streaming=True)
+    existing = len(list(OUTPUT_DIR.glob("flickr_*.jpg")))
+    saved   = 0
+
+    for sample in tqdm(ds, total=count, desc="Flickr30k"):
+        if saved >= count:
+            break
+        try:
+            img  = sample.get("image")
+            if not isinstance(img, Image.Image):
+                continue
+            img  = img.convert("RGB").resize(
+                (image_size, image_size), Image.LANCZOS)
+            fname = f"flickr_{existing + saved:05d}.jpg"
+            img.save(OUTPUT_DIR / fname, quality=95)
+            saved += 1
+        except Exception:
+            continue
+
+    print(f"  ✅  Saved {saved} Flickr real images → {OUTPUT_DIR}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", default="both",
-                        choices=["coco", "pets", "both"])
+                        choices=["coco", "pets", "flickr", "both"])
     parser.add_argument("--count", type=int, default=2000,
                         help="Images per source (default: 2000)")
     args = parser.parse_args()
@@ -139,6 +174,8 @@ if __name__ == "__main__":
         download_coco(args.count)
     if args.source in ("pets", "both"):
         download_pets(args.count)
+    if args.source == "flickr":
+        download_flickr(args.count)
 
     total = len(list(OUTPUT_DIR.glob("*.jpg")))
     print(f"\n📊  Total real images: {total}")

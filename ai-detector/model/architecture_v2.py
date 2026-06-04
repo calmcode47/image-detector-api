@@ -87,6 +87,9 @@ class FrequencyBranch(nn.Module):
         mag = (mag - mn) / (mx - mn + 1e-8)
         return mag
 
+    def fft_map(self, x: torch.Tensor) -> torch.Tensor:
+        return self.extract_fft(x)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         fft_map = self.extract_fft(x)
         feat    = self.features(fft_map)
