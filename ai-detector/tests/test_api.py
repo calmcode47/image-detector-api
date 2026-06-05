@@ -28,6 +28,27 @@ def test_health_endpoint(client):
     assert r.status_code == 200
     data = r.json()
     assert "status" in data
+    assert data["status"] in ("ok", "degraded")
+    assert "model_loaded" in data
+    assert "model_version" in data
+    assert "device" in data
+    assert "threshold" in data
+    assert "uptime_seconds" in data
+    assert "uptime_human" in data
+    assert "memory_rss_mb" in data
+    assert "memory_vms_mb" in data
+    assert "timestamp" in data
+    assert data["uptime_seconds"] >= 0
+
+
+def test_health_endpoint_fields(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] in ("ok", "degraded")
+    assert "uptime_seconds" in data
+    assert "memory_rss_mb" in data
+    assert data["memory_rss_mb"] > 0
 
 
 def test_status_endpoint(client):

@@ -10,7 +10,7 @@ Provides:
 """
 
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 import asyncio
 import base64
@@ -21,6 +21,10 @@ import sys
 import json
 import logging
 from pathlib import Path
+import psutil
+
+# Record server start time for uptime calculation
+_startup_time = datetime.now(timezone.utc)
 
 # Configure once at module level (before app = FastAPI(...))
 logging.basicConfig(
@@ -431,11 +435,6 @@ async def predict_image(request: Request, file: UploadFile = File(...), explain:
         )
 
 
-@app.get("/api/health")
-def get_health():
-    return {"status": "healthy"}
-
-
 @app.get("/api/status")
 def get_status():
     global model, device
@@ -443,6 +442,43 @@ def get_status():
         "model_loaded": model is not None,
         "device": str(device)
     }
+
+
+@app.get("/api/health")
+async def health():
+    """
+    Detailed health check for monitoring systems.
+    Returns model state, memory usage, and uptime.
+    Suitable for Docker HEALTHCHECK and Kubernetes liveness probes.
+    """
+    global model, device, threshold
+    _model = model
+    _device = device
+    _threshold = threshold
+
+    process      = psutil.Process(os.getpid())
+    mem_info     = process.memory_info()
+    uptime_secs  = (datetime.now(timezone.utc) - _startup_time).total_seconds()
+
+    return {
+        "status":           "ok" if _model is not None else "degraded",
+        "model_loaded":     _model is not None,
+        "model_version":    "v3",
+        "device":           str(_device) if _device else "unknown",
+        "threshold":        _threshold,
+        "uptime_seconds":   round(uptime_secs),
+        "uptime_human":     _format_uptime(uptime_secs),
+        "memory_rss_mb":    round(mem_info.rss / 1e6, 1),
+        "memory_vms_mb":    round(mem_info.vms / 1e6, 1),
+        "timestamp":        datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _format_uptime(seconds: float) -> str:
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    return f"{h}h {m}m {s}s"
 
 
 from pathlib import Path as FilePath
