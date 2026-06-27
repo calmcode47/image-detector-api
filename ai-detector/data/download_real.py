@@ -56,8 +56,8 @@ def save_image(src_path: Path, dest_name: str) -> bool:
         return False
 
 
-# ── Source 1: COCO 2017 Validation ────────────────────────────────────────
 def download_coco(count: int):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     print(f"\n📷  COCO 2017 Validation — {count} real photos")
     print("    Source: images.cocodataset.org (direct, no login)\n")
 
@@ -66,7 +66,7 @@ def download_coco(count: int):
     if not ann_zip.exists():
         dl("http://images.cocodataset.org/annotations/"
            "annotations_trainval2017.zip",
-           ann_zip, "COCO annotations (~7MB)")
+           ann_zip, "COCO annotations")
         with zipfile.ZipFile(ann_zip) as z:
             z.extractall(TMP_DIR)
 
@@ -74,25 +74,45 @@ def download_coco(count: int):
         data = json.load(f)
 
     urls = [img["coco_url"] for img in data["images"]]
-    saved = 0
     existing = len(list(OUTPUT_DIR.glob("coco_*.jpg")))
+    
+    needed_count = count - existing
+    if needed_count <= 0:
+        print(f"  Already have {existing} COCO real images saved.")
+        return
 
-    for i, url in enumerate(tqdm(urls, desc="COCO images")):
-        if saved >= count:
-            break
-        fname = f"coco_{existing + saved:05d}.jpg"
+    print(f"  Need to download {needed_count} images (already have {existing})")
+
+    # Select candidates (slightly more than needed in case of failures)
+    candidate_urls = urls[:int(needed_count * 1.2)]
+
+    def download_single(idx, url):
+        fname = f"coco_{existing + idx:05d}.jpg"
         if (OUTPUT_DIR / fname).exists():
-            saved += 1
-            continue
+            return True
         try:
-            tmp = TMP_DIR / "coco_tmp.jpg"
+            tmp = TMP_DIR / f"coco_tmp_{idx}.jpg"
             urllib.request.urlretrieve(url, tmp)
-            if save_image(tmp, fname):
-                saved += 1
+            success = save_image(tmp, fname)
+            if tmp.exists():
+                tmp.unlink()
+            return success
         except Exception:
-            continue
+            return False
 
-    print(f"  ✅  Saved {saved} COCO real images → {OUTPUT_DIR}")
+    saved = 0
+    with ThreadPoolExecutor(max_workers=25) as executor:
+        futures = {}
+        for idx, url in enumerate(candidate_urls):
+            if idx >= needed_count:
+                break
+            futures[executor.submit(download_single, idx, url)] = idx
+
+        for future in tqdm(as_completed(futures), total=len(futures), desc="Downloading COCO (Parallel)"):
+            if future.result():
+                saved += 1
+
+    print(f"  ✅  Saved {saved} new (total {existing + saved}) COCO real images → {OUTPUT_DIR}")
 
 
 # ── Source 2: Oxford IIIT Pets ────────────────────────────────────────────

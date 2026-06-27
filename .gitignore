@@ -1,7 +1,12 @@
+# Secrets
+.env
+**/.env
+
 # Python Virtual Environment
 ai-detector/venv/
 venv/
 .venv/
+sentryeye-api/venv/
 
 # Datasets and Temporary Files (heavy)
 ai-detector/data/raw/

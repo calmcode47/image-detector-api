@@ -36,7 +36,7 @@ def load_model(weights_path: str, device):
     ckpt     = torch.load(weights_path, map_location=device, weights_only=True)
     version  = ckpt.get("model_version", "v1")
 
-    if version in ["v2", "v3"]:
+    if version in ["v2", "v3", "v4"]:
         from model.architecture_v2 import SentryEyeV2
         model = SentryEyeV2().to(device)
     else:
@@ -45,13 +45,14 @@ def load_model(weights_path: str, device):
 
     model.load_state_dict(ckpt["model_state"])
     model.eval()
-    return model, version, {v: k for k, v in ckpt["class_to_idx"].items()}
+    class_to_idx = ckpt.get("class_to_idx", {"ai": 0, "real": 1})
+    return model, version, class_to_idx
 
 
 def calibrate(weights_path: str):
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
-    model, version, idx_to_class = load_model(weights_path, device)
+    model, version, class_to_idx = load_model(weights_path, device)
 
     tf = transforms.Compose([
         transforms.Resize((224, 224)),
@@ -62,8 +63,7 @@ def calibrate(weights_path: str):
     val_loader = DataLoader(val_ds, batch_size=64,
                             shuffle=False, num_workers=0)
 
-    # class_to_idx is {'ai': 0, 'real': 1} alphabetically
-    AI_IDX = val_ds.class_to_idx["ai"]
+    AI_IDX = class_to_idx["ai"]
 
     all_probs, all_labels = [], []
     with torch.no_grad():
@@ -142,6 +142,6 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--weights",
-                        default="weights/detector_v2_best.pth")
+                        default="weights/detector_v4_best.pth")
     args = parser.parse_args()
     calibrate(args.weights)

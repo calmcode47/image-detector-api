@@ -43,11 +43,8 @@ DATA = project_root / "data/processed"
 
 def load_model(weights_path: str, device):
     ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
-    version = ckpt.get("model_version", "v3")
-    if version == "v3":
-        from model.architecture_v3 import SentryEyeV3
-        model = SentryEyeV3()
-    elif version == "v2":
+    version = ckpt.get("model_version", "v1")
+    if version in ["v2", "v3", "v4"]:
         from model.architecture_v2 import SentryEyeV2
         model = SentryEyeV2()
     else:
@@ -112,7 +109,7 @@ def run():
         "mps" if torch.backends.mps.is_available() else "cpu")
 
     cal_path     = project_root / "weights/calibration.json"
-    weights_name = "weights/detector_v3_best.pth"
+    weights_name = "weights/detector_v4_best.pth"
     if cal_path.exists():
         with open(cal_path) as f:
             weights_name = json.load(f).get("weights", weights_name)

@@ -30,20 +30,17 @@ TEST = PROJECT_ROOT / "data/processed/test"
 def load_model(weights_path: str, device):
     ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
     version = ckpt.get("model_version", "v1")
-    if version == "v3":
-        from model.architecture_v3 import SentryEyeV3
-        model = SentryEyeV3()
-    elif version == "v2":
+    if version in ["v2", "v3", "v4"]:
         from model.architecture_v2 import SentryEyeV2
         model = SentryEyeV2()
     else:
         from model.architecture import AIDetector
         model = AIDetector()
     model.load_state_dict(ckpt["model_state"])
-    return model.to(device).eval(), ckpt.get("class_to_idx", {})
+    return model.to(device).eval(), ckpt.get("class_to_idx", {"ai": 0, "real": 1})
 
 
-def evaluate_generator(model, device, images, threshold, label):
+def evaluate_generator(model, device, images, threshold, label, ai_idx=0):
     tf = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.ToTensor(),
@@ -56,7 +53,7 @@ def evaluate_generator(model, device, images, threshold, label):
             x = tf(Image.open(img_path).convert("RGB")).unsqueeze(0).to(device)
             with torch.no_grad():
                 probs = F.softmax(model(x), dim=1)[0]
-            ai_p = probs[0].item()
+            ai_p = probs[ai_idx].item()
             ai_probs.append(ai_p)
             pred = "ai" if ai_p >= threshold else "real"
             if pred == label:
@@ -71,7 +68,7 @@ def evaluate_generator(model, device, images, threshold, label):
     }
 
 
-def run(weights: str = "weights/detector_v3_best.pth"):
+def run(weights: str = "weights/detector_v4_best.pth"):
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
     # Load calibration
@@ -86,7 +83,8 @@ def run(weights: str = "weights/detector_v3_best.pth"):
     if not weights_path.is_absolute():
         weights_path = PROJECT_ROOT / weights
 
-    model, class_to_idx = load_model(weights_path, device)
+    model, class_to_idx = load_model(str(weights_path), device)
+    ai_idx = class_to_idx.get("ai", 0)
     print(f"\n📊  Cross-Generator Evaluation")
     print(f"    Weights   : {weights_path}")
     print(f"    Threshold : {threshold}")
@@ -118,14 +116,14 @@ def run(weights: str = "weights/detector_v3_best.pth"):
     for gen_name, imgs in sorted(generator_groups.items()):
         if not imgs:
             continue
-        r = evaluate_generator(model, device, imgs, threshold, "ai")
+        r = evaluate_generator(model, device, imgs, threshold, "ai", ai_idx)
         results[gen_name] = r
         flag = "✅" if r["accuracy"] >= 80 else "⚠️ " if r["accuracy"] >= 60 else "❌"
         print(f"  {flag} {gen_name:<14} {r['count']:>6} "
               f"{r['accuracy']:>8.1f}% {r['avg_ai_prob']:>10.1f}%")
 
     # Real images
-    r_real = evaluate_generator(model, device, real_images, threshold, "real")
+    r_real = evaluate_generator(model, device, real_images, threshold, "real", ai_idx)
     flag   = "✅" if r_real["accuracy"] >= 90 else "⚠️ "
     print(f"  {flag} {'REAL':<14} {r_real['count']:>6} "
           f"{r_real['accuracy']:>8.1f}% {'(real accuracy)':>11}")
@@ -146,6 +144,6 @@ def run(weights: str = "weights/detector_v3_best.pth"):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights", default="weights/detector_v3_best.pth")
+    parser.add_argument("--weights", default="weights/detector_v4_best.pth")
     args = parser.parse_args()
     run(args.weights)

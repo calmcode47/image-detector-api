@@ -1,0 +1,20 @@
+version: "3.9"
+
+services:
+  sentryeye-api:
+    build: .
+    container_name: sentryeye-api
+    ports:
+      - "8000:8000"
+    environment:
+      - API_KEY=${API_KEY}
+      - TTA_ENABLED=true
+      - GRADCAM_ENABLED=true
+    volumes:
+      - ./weights:/app/weights  # Live weight updates without rebuilding
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

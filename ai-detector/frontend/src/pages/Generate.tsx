@@ -38,7 +38,7 @@ export default function Generate() {
   }
 
   useEffect(() => {
-    axios.get('/api/status')
+    axios.get('/api/v1/health')
       .then(r => { setModelLoaded(r.data?.model_loaded ?? false); setDevice(r.data?.device ?? 'cpu') })
       .catch(() => showToast('Backend not connected. Start the FastAPI server first.'))
   }, [])
@@ -143,8 +143,11 @@ export default function Generate() {
     const startTime = performance.now()
     
     try {
-      const res = await axios.post('/api/predict?explain=true', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+      const res = await axios.post('/api/v1/predict?gradcam=true&tta=true', formData, {
+        headers: { 
+          'Content-Type': 'multipart/form-data',
+          'X-API-Key': 'your_super_secret_key_here'
+        },
       })
       const data = res.data
       setAnimProgress(1) // Force 100%
@@ -153,14 +156,16 @@ export default function Generate() {
       
       setTimeout(() => {
         setResult({
-          verdict: data.prediction,
-          confidence: data.confidence > 1.0 ? data.confidence / 100.0 : data.confidence,
-          ai_probability: data.breakdown?.ai ?? 0,
-          real_probability: data.breakdown?.real ?? 0,
-          gradcam: data.gradcam,
+          verdict: data.label === 'AI_GENERATED' ? 'ai' : 'real',
+          confidence: data.confidence,
+          ai_probability: data.ai_probability ?? (data.is_ai_generated ? data.confidence : (1 - data.confidence)),
+          real_probability: data.real_probability ?? (data.is_ai_generated ? (1 - data.confidence) : data.confidence),
+          gradcam: data.gradcam_overlay,
         })
-        const base64Str = data.gradcam.includes('base64,') ? data.gradcam.split('base64,')[1] : data.gradcam
-        setImageB64(base64Str)
+        if (data.gradcam_overlay) {
+          const base64Str = data.gradcam_overlay.includes('base64,') ? data.gradcam_overlay.split('base64,')[1] : data.gradcam_overlay
+          setImageB64(base64Str)
+        }
         setTimeSec(elapsed)
         setLoading(false)
       }, 300)
@@ -338,7 +343,7 @@ export default function Generate() {
               <AnimatePresence mode="wait">
 
                 {/* Image result */}
-                {!loading && imageB64 && (
+                {!loading && result && (
                   <motion.div
                     key="result"
                     style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '20px 10px' }}

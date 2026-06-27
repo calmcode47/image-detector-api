@@ -72,12 +72,13 @@ _TTA_TFS = [
                         transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
 ]
 
-WEIGHTS_V2  = "weights/detector_v2_best.pth"
+WEIGHTS_V4  = "weights/detector_v4_best.pth"
 CALIBRATION = "weights/calibration.json"
 
 # Global variables for model, classes, and threshold config
 model = None
 idx_to_class = {}
+ai_class_idx = 0
 model_version = "v1"
 threshold = 0.5
 temperature = 1.0
@@ -90,16 +91,16 @@ def load_config():
     if cal_path.exists():
         with open(cal_path) as f:
             cfg = json.load(f)
-        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V2)
-    # Fallback if V2 best weights exist but no calibration file
-    if Path(WEIGHTS_V2).exists():
-        return 0.35, WEIGHTS_V2
+        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V4)
+    # Fallback: use v4 weights with a conservative threshold
+    if Path(WEIGHTS_V4).exists():
+        return 0.35, WEIGHTS_V4
     return 0.5, "weights/detector_best.pth"
 
 
 def _load_model():
     """Loads the model and class mapping."""
-    global model, idx_to_class, threshold, model_version, temperature
+    global model, idx_to_class, ai_class_idx, threshold, model_version, temperature
     
     threshold, weights_path = load_config()
     
@@ -130,7 +131,10 @@ def _load_model():
         ckpt = torch.load(weights_path, map_location=device, weights_only=True)
         model_version = ckpt.get("model_version", "v1")
         
-        if model_version in ["v2", "v3"]:
+        # v2, v3, v4 all share the same dual-branch SentryEyeV2 architecture.
+        # v4 = SentryEyeV3 (which is just a renamed SentryEyeV2 subclass),
+        # trained on the expanded multi-generator dataset.
+        if model_version in ["v2", "v3", "v4"]:
             from model.architecture_v2 import SentryEyeV2
             model = SentryEyeV2().to(device)
         else:
@@ -140,10 +144,12 @@ def _load_model():
         model.load_state_dict(ckpt["model_state"])
         model.eval()
         idx_to_class = {v: k for k, v in ckpt["class_to_idx"].items()}
-        logger.info("Model %s loaded successfully on %s (Class mapping: %s)", model_version, device, idx_to_class)
-        logger.info("Calibrated Threshold: %.2f", threshold)
+        ai_class_idx = int(ckpt["class_to_idx"]["ai"])
+        logger.info("Model %s loaded successfully on %s (Class mapping: %s, ai_idx=%d)",
+                    model_version, device, idx_to_class, ai_class_idx)
+        logger.info("Calibrated Threshold: %.2f | Temperature: %.2f", threshold, temperature)
     except Exception as e:
-        logger.error("Error loading model: %s", e)
+        logger.error("Error loading model: %s", e, exc_info=True)
 
 
 def _warmup():
@@ -217,8 +223,8 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         # Clone tensor and enable gradients
         input_tensor = input_tensor.clone().detach().requires_grad_(True)
         
-        if model_version in ["v2", "v3"]:
-            # Forward pass V2
+        if model_version in ["v2", "v3", "v4"]:
+            # Forward pass for dual-branch architecture (v2/v3/v4)
             features = model.get_spatial_features(input_tensor)
             features.retain_grad()
             
@@ -291,14 +297,12 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         logger.warning("Error in Grad-CAM generation: %s", e)
         return ""
 def _predict(pil_img: Image.Image) -> dict:
-    global model, device, threshold, idx_to_class, temperature
+    global model, device, threshold, ai_class_idx, temperature
     _device = device
     _model = model
     _threshold = threshold
     _temp = temperature if 'temperature' in globals() else 1.0
-    
-    # Determine the index of the 'ai' class
-    ai_idx = 0 if idx_to_class.get(0) == "ai" else 1
+    ai_idx = ai_class_idx
     
     ai_probs = []
     with torch.no_grad():
@@ -319,12 +323,12 @@ def _predict(pil_img: Image.Image) -> dict:
 
 def _predict_sync(img_pil: Image.Image, explain: bool) -> dict:
     """Synchronous inference — runs in thread pool via asyncio.to_thread."""
-    global model, idx_to_class, threshold, device
+    global model, ai_class_idx, threshold, device
     
     # Classification prediction using TTA
     res = _predict(img_pil)
     
-    ai_idx = 0 if idx_to_class.get(0) == "ai" else 1
+    ai_idx = ai_class_idx
     real_idx = 1 - ai_idx
     
     ai_p = round(res["ai_probability"] / 100.0, 3)
