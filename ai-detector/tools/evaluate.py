@@ -19,67 +19,90 @@ import sys
 from pathlib import Path
 
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from torchvision import datasets, transforms
+from PIL import Image
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from model.architecture import AIDetector
+from model.inference_utils import classify, predict_probs
+from model.load_utils import load_checkpoint
 
 DATA_DIR    = Path("data/processed")
 RESULTS_DIR = Path("results")
 RESULTS_DIR.mkdir(exist_ok=True)
 
-MEAN = [0.485, 0.456, 0.406]
-STD  = [0.229, 0.224, 0.225]
+CALIBRATION = Path("weights/calibration.json")
 
 
-def load_model(weights_path: str, device):
-    ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
-    version = ckpt.get("model_version", "v1")
-    if version in ["v2", "v3"]:
-        from model.architecture_v2 import SentryEyeV2
-        model = SentryEyeV2().to(device)
-    else:
-        model = AIDetector().to(device)
-    model.load_state_dict(ckpt["model_state"])
-    model.eval()
-    idx_to_class = {v: k for k, v in ckpt["class_to_idx"].items()}
-    return model, idx_to_class, ckpt.get("val_acc", 0)
+def load_runtime_config(weights_path: str) -> dict:
+    if not CALIBRATION.exists():
+        return {
+            "threshold": 0.5,
+            "temperature": 1.0,
+            "use_tta": True,
+            "weights": weights_path,
+        }
+
+    with open(CALIBRATION) as f:
+        cfg = json.load(f)
+    return {
+        "threshold": cfg.get("threshold", 0.5),
+        "temperature": cfg.get("temperature", 1.0),
+        "use_tta": cfg.get("use_tta", True),
+        "weights": weights_path or cfg.get("weights", "weights/detector_v4_best.pth"),
+    }
+
+
+def collect_samples(split_dir: Path, class_to_idx: dict[str, int]) -> list[tuple[Path, int]]:
+    samples: list[tuple[Path, int]] = []
+    for class_name, class_idx in class_to_idx.items():
+        class_dir = split_dir / class_name
+        if not class_dir.exists():
+            continue
+        for pattern in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+            samples.extend((path, class_idx) for path in class_dir.glob(pattern))
+    return sorted(samples)
 
 
 def evaluate(weights_path: str):
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
 
-    model, idx_to_class, val_acc = load_model(weights_path, device)
+    config = load_runtime_config(weights_path)
+    threshold = float(config["threshold"])
+    temperature = max(float(config["temperature"]), 1e-6)
+    use_tta = bool(config["use_tta"])
+    weights = config["weights"]
+
+    model, version, class_to_idx, idx_to_class = load_checkpoint(weights, device)
+    ai_idx = class_to_idx["ai"]
+    samples = collect_samples(DATA_DIR / "test", class_to_idx)
+
     print(f"\n📊  Evaluating on test set")
-    print(f"    Weights  : {weights_path}")
-    print(f"    Val acc  : {val_acc*100:.1f}% (during training)\n")
+    print(f"    Weights    : {weights}")
+    print(f"    Version    : {version}")
+    print(f"    Threshold  : {threshold:.2f}")
+    print(f"    Temperature: {temperature:.2f}")
+    print(f"    TTA        : {use_tta}\n")
 
-    tf = transforms.Compose([
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize(MEAN, STD),
-    ])
-    test_ds     = datasets.ImageFolder(DATA_DIR / "test", transform=tf)
-    test_loader = DataLoader(test_ds, batch_size=64,
-                             shuffle=False, num_workers=0)
-    class_names = [idx_to_class[i] for i in range(2)]
-
+    class_names = [idx_to_class[i] for i in sorted(idx_to_class)]
     all_labels, all_preds, all_probs = [], [], []
 
-    with torch.no_grad():
-        for imgs, labels in tqdm(test_loader, desc="Testing"):
-            imgs   = imgs.to(device)
-            out    = model(imgs)
-            probs  = F.softmax(out, dim=1)
-            preds  = out.argmax(dim=1)
-            all_labels.extend(labels.tolist())
-            all_preds.extend(preds.cpu().tolist())
-            all_probs.extend(probs.cpu().tolist())
+    for path, label in tqdm(samples, desc="Testing"):
+        try:
+            img = Image.open(path).convert("RGB")
+        except Exception:
+            continue
+        ai_prob, real_prob, _ = predict_probs(
+            model, img, device, ai_idx,
+            use_tta=use_tta, temperature=temperature,
+        )
+        pred = ai_idx if classify(ai_prob, real_prob, threshold) else class_to_idx["real"]
+        probs_by_idx = [0.0] * len(idx_to_class)
+        probs_by_idx[ai_idx] = ai_prob
+        probs_by_idx[class_to_idx["real"]] = real_prob
+        all_labels.append(label)
+        all_preds.append(pred)
+        all_probs.append(probs_by_idx)
 
     n          = len(all_labels)
     acc        = sum(p == l for p, l in zip(all_preds, all_labels)) / n
@@ -130,6 +153,11 @@ def evaluate(weights_path: str):
     report = {
         "accuracy": round(acc * 100, 2),
         "avg_confidence": round(avg_conf * 100, 2),
+        "weights": weights,
+        "model_version": version,
+        "threshold": threshold,
+        "temperature": temperature,
+        "use_tta": use_tta,
         "per_class": per_class,
         "confusion_matrix": confusion,
         "class_names": class_names,
@@ -145,6 +173,6 @@ def evaluate(weights_path: str):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights", default="weights/detector_best.pth")
+    parser.add_argument("--weights", default="")
     args = parser.parse_args()
     evaluate(args.weights)

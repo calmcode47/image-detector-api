@@ -38,39 +38,31 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-import cv2
 import numpy as np
 import torch
-import torch.nn.functional as F
 from fastapi import FastAPI, File, UploadFile, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from PIL import Image, ImageEnhance
-from torchvision import transforms
 
 # Add project root to path for model imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# Setup constants
-MEAN = [0.485, 0.456, 0.406]
-STD  = [0.229, 0.224, 0.225]
+from model.inference_utils import (
+    TTA_TRANSFORMS,
+    classify,
+    decision_probabilities,
+    hard_ai_similarity,
+    predict_probs,
+)
 
-# ADD these TTA transforms:
-_TTA_TFS = [
-    transforms.Compose([transforms.Resize((224,224)), transforms.ToTensor(),
-                        transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
-    transforms.Compose([transforms.Resize((224,224)), transforms.RandomHorizontalFlip(p=1.0),
-                        transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
-    transforms.Compose([transforms.Resize((256,256)), transforms.CenterCrop(224),
-                        transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
-    transforms.Compose([transforms.Resize((256,256)),
-                        transforms.Lambda(lambda i: i.crop((0,0,224,224))),
-                        transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
-    transforms.Compose([transforms.Resize((256,256)),
-                        transforms.Lambda(lambda i: i.crop((32,32,256,256))),
-                        transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])]),
-]
+_TTA_TFS = TTA_TRANSFORMS
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 
 WEIGHTS_V4  = "weights/detector_v4_best.pth"
 CALIBRATION = "weights/calibration.json"
@@ -82,40 +74,46 @@ ai_class_idx = 0
 model_version = "v1"
 threshold = 0.5
 temperature = 1.0
+use_tta = True
 device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
 
 
 def load_config():
-    """Load calibrated threshold. Fall back to 0.35 if not calibrated."""
+    """Load calibrated runtime settings."""
     cal_path = Path(CALIBRATION)
     if cal_path.exists():
         with open(cal_path) as f:
             cfg = json.load(f)
-        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V4)
-    # Fallback: use v4 weights with a conservative threshold
+        return {
+            "threshold": cfg.get("threshold", 0.5),
+            "temperature": cfg.get("temperature", 1.0),
+            "use_tta": cfg.get("use_tta", True),
+            "weights": cfg.get("weights", WEIGHTS_V4),
+        }
     if Path(WEIGHTS_V4).exists():
-        return 0.35, WEIGHTS_V4
-    return 0.5, "weights/detector_best.pth"
+        return {
+            "threshold": 0.5,
+            "temperature": 1.0,
+            "use_tta": True,
+            "weights": WEIGHTS_V4,
+        }
+    return {
+        "threshold": 0.5,
+        "temperature": 1.0,
+        "use_tta": True,
+        "weights": "weights/detector_best.pth",
+    }
 
 
 def _load_model():
     """Loads the model and class mapping."""
-    global model, idx_to_class, ai_class_idx, threshold, model_version, temperature
+    global model, idx_to_class, ai_class_idx, threshold, model_version, temperature, use_tta
     
-    threshold, weights_path = load_config()
-    
-    # Load temperature from calibration
-    temperature = 1.0
-    cal_path = Path(CALIBRATION)
-    if cal_path.exists():
-        try:
-            with open(cal_path) as f:
-                cfg = json.load(f)
-            temperature = cfg.get("temperature", 1.0)
-        except Exception:
-            pass
-            
-    weights_path = Path(weights_path)
+    runtime_config = load_config()
+    threshold = float(runtime_config["threshold"])
+    temperature = max(float(runtime_config["temperature"]), 1e-6)
+    use_tta = bool(runtime_config["use_tta"])
+    weights_path = Path(runtime_config["weights"])
     
     if not weights_path.exists():
         # Try a general fallback
@@ -131,12 +129,10 @@ def _load_model():
         ckpt = torch.load(weights_path, map_location=device, weights_only=True)
         model_version = ckpt.get("model_version", "v1")
         
-        # v2, v3, v4 all share the same dual-branch SentryEyeV2 architecture.
-        # v4 = SentryEyeV3 (which is just a renamed SentryEyeV2 subclass),
-        # trained on the expanded multi-generator dataset.
+        # v2–v4 share the dual-branch SentryEyeV3 architecture.
         if model_version in ["v2", "v3", "v4"]:
-            from model.architecture_v2 import SentryEyeV2
-            model = SentryEyeV2().to(device)
+            from model.load_utils import build_model_for_version
+            model = build_model_for_version(model_version).to(device)
         else:
             from model.architecture import AIDetector
             model = AIDetector().to(device)
@@ -147,7 +143,8 @@ def _load_model():
         ai_class_idx = int(ckpt["class_to_idx"]["ai"])
         logger.info("Model %s loaded successfully on %s (Class mapping: %s, ai_idx=%d)",
                     model_version, device, idx_to_class, ai_class_idx)
-        logger.info("Calibrated Threshold: %.2f | Temperature: %.2f", threshold, temperature)
+        logger.info("Calibrated Threshold: %.2f | Temperature: %.2f | TTA: %s",
+                    threshold, temperature, use_tta)
     except Exception as e:
         logger.error("Error loading model: %s", e, exc_info=True)
 
@@ -216,7 +213,7 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
     and returns a base64 data URL.
     """
     global model, model_version
-    if model is None:
+    if model is None or cv2 is None:
         return ""
         
     try:
@@ -297,27 +294,33 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         logger.warning("Error in Grad-CAM generation: %s", e)
         return ""
 def _predict(pil_img: Image.Image) -> dict:
-    global model, device, threshold, ai_class_idx, temperature
-    _device = device
-    _model = model
-    _threshold = threshold
-    _temp = temperature if 'temperature' in globals() else 1.0
-    ai_idx = ai_class_idx
-    
-    ai_probs = []
-    with torch.no_grad():
-        for tf in _TTA_TFS:
-            x = tf(pil_img.convert("RGB")).unsqueeze(0).to(_device)
-            probs = F.softmax(_model(x) / _temp, dim=1)[0]
-            ai_probs.append(probs[ai_idx].item())
+    global model, device, ai_class_idx, temperature, threshold, use_tta
+    ai_p, real_p, raw_score = predict_probs(
+        model, pil_img, device, ai_class_idx,
+        use_tta=use_tta, temperature=temperature,
+    )
+    is_ai = classify(ai_p, real_p, threshold)
+    hard_ai_score = hard_ai_similarity(pil_img)
+    if not is_ai and hard_ai_score >= 0.77:
+        is_ai = True
+        ai_p = max(ai_p, min(0.85, 0.50 + (0.35 * hard_ai_score)))
+        real_p = 1.0 - ai_p
+        logger.info(
+            "Hard AI guardrail activated score=%.4f adjusted_ai_prob=%.4f",
+            hard_ai_score,
+            ai_p,
+        )
 
-    ai_p   = sum(ai_probs) / len(ai_probs)
-    real_p = 1 - ai_p
+    display_ai_p, display_real_p = decision_probabilities(ai_p, threshold)
+
     return {
-        "verdict":          "AI_GENERATED" if ai_p >= _threshold else "REAL_PHOTO",
-        "confidence":       round(max(ai_p, real_p) * 100, 1),
-        "ai_probability":   round(ai_p * 100, 1),
-        "real_probability": round(real_p * 100, 1),
+        "verdict":          "AI_GENERATED" if is_ai else "REAL_PHOTO",
+        "confidence":       round((display_ai_p if is_ai else display_real_p) * 100, 1),
+        "ai_probability":   round(display_ai_p * 100, 1),
+        "real_probability": round(display_real_p * 100, 1),
+        "_ai_probability":  ai_p,
+        "_real_probability": real_p,
+        "_raw_score": raw_score,
     }
 
 
@@ -330,24 +333,24 @@ def _predict_sync(img_pil: Image.Image, explain: bool) -> dict:
     
     ai_idx = ai_class_idx
     real_idx = 1 - ai_idx
-    
-    ai_p = round(res["ai_probability"] / 100.0, 3)
-    real_p = round(res["real_probability"] / 100.0, 3)
-    
-    # Determine prediction class using the calibrated threshold
-    if ai_p >= threshold:
+
+    raw_ai_p = res.pop("_ai_probability")
+    raw_real_p = res.pop("_real_probability")
+    raw_score = res.pop("_raw_score")
+
+    if classify(raw_ai_p, raw_real_p, threshold):
         pred_class = "ai"
         pred_idx = ai_idx
-        confidence = ai_p
     else:
         pred_class = "real"
         pred_idx = real_idx
-        confidence = real_p
+    ai_p, real_p = decision_probabilities(raw_ai_p, threshold)
+    confidence = ai_p if pred_class == "ai" else real_p
         
     # Prepare breakdown dictionary
     breakdown = {
-        "ai": ai_p,
-        "real": real_p
+        "ai": round(ai_p, 4),
+        "real": round(real_p, 4)
     }
     
     # Generate visual explanation (Grad-CAM) only if requested
@@ -367,6 +370,8 @@ def _predict_sync(img_pil: Image.Image, explain: bool) -> dict:
         "breakdown": breakdown,
         "ai_probability": round(ai_p * 100, 1),
         "real_probability": round(real_p * 100, 1),
+        "threshold_used": threshold,
+        "raw_score": round(raw_score, 6),
         "gradcam": gradcam_url,
         "gradcam_image": gradcam_url,
         "success": True
@@ -377,7 +382,7 @@ def _log_prediction(contents: bytes, result: dict):
     """Log prediction metadata for drift detection. No image content stored."""
     image_hash = hashlib.sha256(contents).hexdigest()[:16]
     entry = {
-        "ts":          datetime.utcnow().isoformat(),
+        "ts":          datetime.now(timezone.utc).isoformat(),
         "image_hash":  image_hash,
         "verdict":     result["verdict"],
         "confidence":  result["confidence"],
@@ -441,10 +446,14 @@ async def predict_image(request: Request, file: UploadFile = File(...), explain:
 
 @app.get("/api/status")
 def get_status():
-    global model, device
+    global model, device, threshold, temperature, use_tta, model_version
     return {
         "model_loaded": model is not None,
-        "device": str(device)
+        "model_version": model_version,
+        "device": str(device),
+        "threshold": threshold,
+        "temperature": temperature,
+        "use_tta": use_tta,
     }
 
 
@@ -455,7 +464,7 @@ async def health():
     Returns model state, memory usage, and uptime.
     Suitable for Docker HEALTHCHECK and Kubernetes liveness probes.
     """
-    global model, device, threshold
+    global model, device, threshold, model_version, temperature, use_tta
     _model = model
     _device = device
     _threshold = threshold
@@ -467,9 +476,11 @@ async def health():
     return {
         "status":           "ok" if _model is not None else "degraded",
         "model_loaded":     _model is not None,
-        "model_version":    "v3",
+        "model_version":    model_version,
         "device":           str(_device) if _device else "unknown",
         "threshold":        _threshold,
+        "temperature":      temperature,
+        "use_tta":          use_tta,
         "uptime_seconds":   round(uptime_secs),
         "uptime_human":     _format_uptime(uptime_secs),
         "memory_rss_mb":    round(mem_info.rss / 1e6, 1),

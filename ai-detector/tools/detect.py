@@ -13,64 +13,54 @@ import sys
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
 from PIL import Image
-from torchvision import transforms
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-MEAN = [0.485, 0.456, 0.406]
-STD  = [0.229, 0.224, 0.225]
-
 WEIGHTS_V3  = "weights/detector_v3_best.pth"
+WEIGHTS_V4  = "weights/detector_v4_best.pth"
 CALIBRATION = "weights/calibration.json"
 
 
 def load_config():
-    """Load calibrated threshold. Fall back to 0.35 if not calibrated."""
+    """Load the same calibrated runtime settings used by the API."""
     cal_path = Path(CALIBRATION)
     if cal_path.exists():
         with open(cal_path) as f:
             cfg = json.load(f)
-        return cfg.get("threshold", 0.35), cfg.get("weights", WEIGHTS_V3)
-    return 0.35, WEIGHTS_V3
+        return {
+            "threshold": cfg.get("threshold", 0.5),
+            "temperature": cfg.get("temperature", 1.0),
+            "use_tta": cfg.get("use_tta", True),
+            "weights": cfg.get("weights", WEIGHTS_V4),
+        }
+    return {
+        "threshold": 0.5,
+        "temperature": 1.0,
+        "use_tta": True,
+        "weights": WEIGHTS_V4 if Path(WEIGHTS_V4).exists() else WEIGHTS_V3,
+    }
 
 
 def load_model(weights_path: str, device):
-    ckpt    = torch.load(weights_path, map_location=device, weights_only=True)
-    version = ckpt.get("model_version", "v1")
-
-    if version == "v3":
-        from model.architecture_v3 import SentryEyeV3
-        model = SentryEyeV3()
-    elif version == "v2":
-        from model.architecture_v2 import SentryEyeV2
-        model = SentryEyeV2()
-    else:
-        from model.architecture import AIDetector
-        model = AIDetector()
-
-    model.load_state_dict(ckpt["model_state"])
-    return model.to(device).eval(), {v: k for k, v in ckpt["class_to_idx"].items()}
+    from model.load_utils import load_checkpoint
+    model, version, class_to_idx, idx_to_class = load_checkpoint(weights_path, device)
+    return model, idx_to_class, class_to_idx["ai"]
 
 
-def predict(image_path: str, model, device, threshold: float) -> dict:
-    tf = transforms.Compose([
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize(MEAN, STD),
-    ])
-    img   = Image.open(image_path).convert("RGB")
-    x     = tf(img).unsqueeze(0).to(device)
-    with torch.no_grad():
-        probs = F.softmax(model(x), dim=1)[0]
+def predict(image_path: str, model, device, ai_class_idx: int, threshold: float,
+            temperature: float = 1.0, use_tta: bool = True) -> dict:
+    from model.inference_utils import classify, predict_probs
 
-    ai_p   = probs[0].item()    # 'ai' is index 0 alphabetically
-    real_p = probs[1].item()
+    img = Image.open(image_path).convert("RGB")
+    ai_p, real_p, _ = predict_probs(
+        model, img, device, ai_class_idx,
+        use_tta=use_tta, temperature=temperature,
+    )
 
     return {
         "file":             Path(image_path).name,
-        "verdict":          "AI GENERATED" if ai_p >= threshold else "REAL PHOTO",
+        "verdict":          "AI GENERATED" if classify(ai_p, real_p, threshold) else "REAL PHOTO",
         "confidence":       round(max(ai_p, real_p) * 100, 2),
         "ai_probability":   round(ai_p * 100, 2),
         "real_probability": round(real_p * 100, 2),
@@ -95,13 +85,17 @@ def print_result(r: dict):
 
 
 def run(args):
-    threshold, weights = load_config()
+    config = load_config()
+    threshold = float(config["threshold"])
+    temperature = max(float(config["temperature"]), 1e-6)
+    use_tta = bool(config["use_tta"])
+    weights = config["weights"]
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
-    model, _ = load_model(weights, device)
+    model, _, ai_idx = load_model(weights, device)
 
     if args.image:
-        r = predict(args.image, model, device, threshold)
+        r = predict(args.image, model, device, ai_idx, threshold, temperature, use_tta)
         print_result(r)
         if args.heatmap:
             from tools.gradcam import run as gradcam_run
@@ -114,7 +108,7 @@ def run(args):
                   list(folder.glob("*.webp")))
         results = []
         for img_path in sorted(imgs):
-            r = predict(str(img_path), model, device, threshold)
+            r = predict(str(img_path), model, device, ai_idx, threshold, temperature, use_tta)
             results.append(r)
             icon = "🤖" if "AI" in r["verdict"] else "📷"
             print(f"  {icon} {r['file']:<40} "

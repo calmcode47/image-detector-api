@@ -107,52 +107,40 @@ def load_model_and_config():
     ckpt    = torch.load(weights, map_location=device, weights_only=True)
     version = ckpt.get("model_version", "v3")
 
-    if version == "v3":
-        from model.architecture_v3 import SentryEyeV3 as Model
-    elif version == "v2":
-        from model.architecture_v2 import SentryEyeV2 as Model
-    else:
-        from model.architecture import AIDetector as Model
-
-    model = Model()
+    from model.load_utils import build_model_for_version
+    model = build_model_for_version(version)
     model.load_state_dict(ckpt["model_state"])
     model.to(device).eval()
 
     idx_to_class = {v: k for k, v in ckpt["class_to_idx"].items()}
-    return model, device, threshold, idx_to_class, temperature
+    ai_idx = ckpt["class_to_idx"]["ai"]
+    return model, device, threshold, ai_idx, temperature
 
 
-def predict_with_tta(image_path: str, model, device,
+def predict_with_tta(image_path: str, model, device, ai_class_idx: int,
                      threshold: float, temperature: float = 1.0) -> dict:
+    from model.inference_utils import classify, predict_probs
+
     pil_img = Image.open(image_path).convert("RGB")
-    ai_probs = []
+    ai_prob_avg, real_prob_avg, _ = predict_probs(
+        model, pil_img, device, ai_class_idx,
+        use_tta=True, temperature=temperature,
+    )
 
-    with torch.no_grad():
-        for tf in TTA_TRANSFORMS:
-            x = tf(pil_img).unsqueeze(0).to(device)
-            probs = F.softmax(model(x) / temperature, dim=1)[0]
-            ai_probs.append(probs[0].item())   # index 0 = 'ai'
-
-    # Average across all augmentations
-    ai_prob_avg   = sum(ai_probs) / len(ai_probs)
-    ai_prob_std   = (
-        sum((p - ai_prob_avg) ** 2 for p in ai_probs) / len(ai_probs)
-    ) ** 0.5
-
-    verdict = "AI GENERATED" if ai_prob_avg >= threshold else "REAL PHOTO"
+    verdict = "AI GENERATED" if classify(ai_prob_avg, real_prob_avg, threshold) else "REAL PHOTO"
 
     return {
         "file":            Path(image_path).name,
         "verdict":         verdict,
-        "confidence":      round(max(ai_prob_avg, 1 - ai_prob_avg) * 100, 2),
+        "confidence":      round(max(ai_prob_avg, real_prob_avg) * 100, 2),
         "ai_probability":  round(ai_prob_avg * 100, 2),
-        "real_probability":round((1 - ai_prob_avg) * 100, 2),
-        "prediction_std":  round(ai_prob_std * 100, 2),
-        "tta_votes":       sum(1 for p in ai_probs if p >= threshold),
-        "tta_total":       len(ai_probs),
+        "real_probability":round(real_prob_avg * 100, 2),
+        "prediction_std":  0.0,
+        "tta_votes":       1 if ai_prob_avg >= threshold else 0,
+        "tta_total":       1,
         "threshold_used":  threshold,
         "temperature_used": temperature,
-        "individual_probs": [round(p * 100, 1) for p in ai_probs],
+        "individual_probs": [round(ai_prob_avg * 100, 1)],
     }
 
 
@@ -176,10 +164,10 @@ def print_result(r: dict):
 
 
 def run(args):
-    model, device, threshold, _, temperature = load_model_and_config()
+    model, device, threshold, ai_idx, temperature = load_model_and_config()
 
     if args.image:
-        r = predict_with_tta(args.image, model, device, threshold, temperature)
+        r = predict_with_tta(args.image, model, device, ai_idx, threshold, temperature)
         print_result(r)
 
     elif args.folder:
@@ -190,7 +178,7 @@ def run(args):
         results = []
 
         for img_path in sorted(imgs):
-            r = predict_with_tta(str(img_path), model, device, threshold, temperature)
+            r = predict_with_tta(str(img_path), model, device, ai_idx, threshold, temperature)
             results.append(r)
             icon = "🤖" if "AI" in r["verdict"] else "📷"
             uncertain = " ⚠️" if r["prediction_std"] > 8 else ""

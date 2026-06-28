@@ -3,16 +3,14 @@ tools/calibrate.py
 ─────────────────────────────────────────────────────────────────────
 Finds the optimal decision threshold on the validation set.
 
-A threshold of 0.5 is mathematically neutral but NOT optimal for
-imbalanced or cost-asymmetric problems. This script sweeps thresholds
-from 0.05 to 0.95 and finds the one that maximises F1 score on
-the validation set.
+Uses the same TTA + logit-averaging pipeline as production inference so
+the saved threshold actually matches runtime behaviour.
 
-The found threshold is saved and used automatically by detect.py.
+Optimizes balanced accuracy — min(AI recall, Real recall).
 
 Usage:
   python tools/calibrate.py
-  python tools/calibrate.py --weights weights/detector_v2_best.pth
+  python tools/calibrate.py --weights weights/detector_v4_best.pth
 """
 
 import json
@@ -20,128 +18,148 @@ import sys
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from torchvision import datasets, transforms
+from PIL import Image
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-MEAN = [0.485, 0.456, 0.406]
-STD  = [0.229, 0.224, 0.225]
+from model.inference_utils import predict_probs
+from model.load_utils import load_checkpoint
+
 DATA = Path("data/processed")
 
 
-def load_model(weights_path: str, device):
-    ckpt     = torch.load(weights_path, map_location=device, weights_only=True)
-    version  = ckpt.get("model_version", "v1")
-
-    if version in ["v2", "v3", "v4"]:
-        from model.architecture_v2 import SentryEyeV2
-        model = SentryEyeV2().to(device)
-    else:
-        from model.architecture import AIDetector
-        model = AIDetector().to(device)
-
-    model.load_state_dict(ckpt["model_state"])
-    model.eval()
-    class_to_idx = ckpt.get("class_to_idx", {"ai": 0, "real": 1})
-    return model, version, class_to_idx
-
-
-def calibrate(weights_path: str):
+def calibrate(weights_path: str, use_tta: bool = True):
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else "cpu")
-    model, version, class_to_idx = load_model(weights_path, device)
+    model, version, class_to_idx, _ = load_checkpoint(weights_path, device)
+    ai_idx = class_to_idx["ai"]
+    real_idx = class_to_idx["real"]
 
-    tf = transforms.Compose([
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize(MEAN, STD),
-    ])
-    val_ds     = datasets.ImageFolder(DATA / "val", transform=tf)
-    val_loader = DataLoader(val_ds, batch_size=64,
-                            shuffle=False, num_workers=0)
+    val_dir = DATA / "val"
+    samples: list[tuple[Path, int]] = []
+    for cls_name, cls_idx in class_to_idx.items():
+        folder = val_dir / cls_name
+        if not folder.exists():
+            continue
+        for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+            for path in folder.glob(ext):
+                samples.append((path, cls_idx))
 
-    AI_IDX = class_to_idx["ai"]
+    temperature = 1.0
+    cal_path = Path("weights/calibration.json")
+    if cal_path.exists():
+        with open(cal_path) as f:
+            temperature = json.load(f).get("temperature", 1.0)
 
-    all_probs, all_labels = [], []
-    with torch.no_grad():
-        for imgs, labels in tqdm(val_loader, desc="Collecting probs"):
-            probs = F.softmax(model(imgs.to(device)), dim=1)
-            all_probs.extend(probs[:, AI_IDX].cpu().tolist())
-            all_labels.extend(labels.tolist())
+    all_probs: list[float] = []
+    all_labels: list[int] = []
+    model.eval()
+    for path, label in tqdm(samples, desc="TTA inference (calibration)"):
+        try:
+            img = Image.open(path).convert("RGB")
+        except Exception:
+            continue
+        ai_p, _, _ = predict_probs(
+            model, img, device, ai_idx,
+            use_tta=use_tta, temperature=temperature,
+        )
+        all_probs.append(ai_p)
+        all_labels.append(label)
+
+    n_ai = sum(1 for l in all_labels if l == ai_idx)
+    n_real = len(all_labels) - n_ai
 
     print(f"\n🎯  Threshold Calibration on Validation Set")
-    print(f"    Samples: {len(all_labels)} "
-          f"(AI={all_labels.count(AI_IDX)}, "
-          f"Real={len(all_labels)-all_labels.count(AI_IDX)})\n")
+    print(f"    Pipeline : {'TTA + logit avg' if use_tta else 'single pass'}")
+    print(f"    Samples  : {len(all_labels)} (AI={n_ai}, Real={n_real})")
+    print(f"    Temperature: {temperature}\n")
 
-    print(f"  {'Threshold':>10} | {'AI Prec':>8} | {'AI Recall':>9} | "
-          f"{'AI F1':>7} | {'Acc':>6}")
+    print(f"  {'Thresh':>7} | {'AI Rec':>7} | {'Real Rec':>8} | {'Balanced':>8} | {'Acc':>6}")
     print(f"  {'-'*52}")
 
-    best_f1        = 0.0
+    best_balanced = 0.0
     best_threshold = 0.5
-    results        = []
+    best_f1 = 0.0
+    results = []
 
     for t in [i / 100 for i in range(5, 96, 5)]:
-        preds = [1 if p >= t else 0 for p in all_probs]
-        # AI is class 0, Real is class 1
-        # "positive" = AI prediction
-        tp = sum(1 for p, l in zip(preds, all_labels)
-                 if p == 1 and l == AI_IDX)
-        fp = sum(1 for p, l in zip(preds, all_labels)
-                 if p == 1 and l != AI_IDX)
-        fn = sum(1 for p, l in zip(preds, all_labels)
-                 if p == 0 and l == AI_IDX)
-        tn = sum(1 for p, l in zip(preds, all_labels)
-                 if p == 0 and l != AI_IDX)
+        tp = fp = fn = tn = 0
+        for p, l in zip(all_probs, all_labels):
+            pred_ai = p >= t
+            if l == ai_idx and pred_ai:
+                tp += 1
+            elif l == real_idx and pred_ai:
+                fp += 1
+            elif l == ai_idx and not pred_ai:
+                fn += 1
+            else:
+                tn += 1
 
-        prec   = tp / (tp + fp + 1e-8)
-        recall = tp / (tp + fn + 1e-8)
-        f1     = 2 * prec * recall / (prec + recall + 1e-8)
-        acc    = (tp + tn) / len(all_labels)
+        ai_recall   = tp / (tp + fn + 1e-8)
+        real_recall = tn / (tn + fp + 1e-8)
+        balanced    = min(ai_recall, real_recall)
+        acc         = (tp + tn) / len(all_labels)
+        prec        = tp / (tp + fp + 1e-8)
+        f1          = 2 * prec * ai_recall / (prec + ai_recall + 1e-8)
 
         results.append({
-            "threshold": t, "precision": prec,
-            "recall": recall, "f1": f1, "accuracy": acc
+            "threshold": t,
+            "ai_recall": ai_recall,
+            "real_recall": real_recall,
+            "balanced": balanced,
+            "precision": prec,
+            "f1": f1,
+            "accuracy": acc,
         })
 
         marker = ""
-        if f1 > best_f1:
-            best_f1        = f1
+        if balanced > best_balanced:
+            best_balanced = balanced
             best_threshold = t
-            marker         = " ← best F1"
+            best_f1 = f1
+            marker = " ← best balanced"
 
-        print(f"  {t:>10.2f} | {prec*100:>7.1f}% | {recall*100:>8.1f}% | "
-              f"{f1*100:>6.1f}% | {acc*100:>5.1f}%{marker}")
+        print(f"  {t:>7.2f} | {ai_recall*100:>6.1f}% | {real_recall*100:>7.1f}% | "
+              f"{balanced*100:>7.1f}% | {acc*100:>5.1f}%{marker}")
 
-    print(f"\n  ✅  Optimal threshold: {best_threshold:.2f}")
-    print(f"      Best F1 score    : {best_f1 * 100:.1f}%")
+    print(f"\n  ✅  Optimal threshold (balanced): {best_threshold:.2f}")
+    print(f"      Balanced accuracy           : {best_balanced * 100:.1f}%")
+    print(f"      At this threshold — AI recall: "
+          f"{next(r['ai_recall'] for r in results if r['threshold'] == best_threshold) * 100:.1f}%, "
+          f"Real recall: "
+          f"{next(r['real_recall'] for r in results if r['threshold'] == best_threshold) * 100:.1f}%")
 
-    # Save calibration config — detect.py reads this automatically
     config = {
-        "threshold":      best_threshold,
-        "best_f1":        round(best_f1 * 100, 2),
-        "weights":        weights_path,
-        "model_version":  version,
+        "threshold": best_threshold,
+        "decision_mode": "threshold",
+        "temperature": temperature,
+        "use_tta": use_tta,
+        "best_f1": round(best_f1 * 100, 2),
+        "balanced_accuracy": round(best_balanced * 100, 2),
+        "weights": weights_path,
+        "model_version": version,
         "calibration_results": results,
     }
     Path("weights").mkdir(exist_ok=True)
-    with open("weights/calibration.json", "w") as f:
+    with open(cal_path, "w") as f:
         json.dump(config, f, indent=2)
 
-    print(f"\n  Calibration saved → weights/calibration.json")
-    print(f"  detect.py will now use threshold {best_threshold:.2f} "
-          f"instead of 0.50")
-    print(f"\nNext → python tools/evaluate_v2.py")
+    api_cal = Path(__file__).parent.parent.parent / "sentryeye-api/weights/calibration.json"
+    if api_cal.parent.exists():
+        with open(api_cal, "w") as f:
+            json.dump(config, f, indent=2)
+        print(f"  Synced → {api_cal}")
+
+    print(f"\n  Saved → {cal_path}")
+    print(f"\nNext → bash scripts/deploy_model.sh")
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights",
-                        default="weights/detector_v4_best.pth")
+    parser.add_argument("--weights", default="weights/detector_v4_best.pth")
+    parser.add_argument("--no-tta", action="store_true",
+                        help="Calibrate without TTA (not recommended)")
     args = parser.parse_args()
-    calibrate(args.weights)
+    calibrate(args.weights, use_tta=not args.no_tta)

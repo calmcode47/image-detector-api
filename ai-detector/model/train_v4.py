@@ -34,6 +34,7 @@ from PIL import Image
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 sys.path.insert(0, str(PROJECT_ROOT))
 from model.architecture_v3 import build_model_v3, count_params
+from model.metrics import balanced_val_accuracy
 
 DATA_DIR    = PROJECT_ROOT / "data/processed"
 WEIGHTS_DIR = PROJECT_ROOT / "weights"
@@ -138,6 +139,7 @@ def mixup_batch(imgs, labels, alpha=0.3):
 
 def get_transforms():
     train_tf = transforms.Compose([
+        JPEGCompression(),
         transforms.Resize((256, 256)),
         transforms.RandomCrop(224),
         transforms.RandomHorizontalFlip(p=0.5),
@@ -145,6 +147,8 @@ def get_transforms():
                                saturation=0.1, hue=0.02),
         transforms.RandomRotation(degrees=10),
         transforms.ToTensor(),
+        GaussianNoise(std=0.02),
+        RandomErasing(),
         transforms.Normalize(MEAN, STD),
     ])
     eval_tf = transforms.Compose([
@@ -251,7 +255,7 @@ def train(epochs: int, batch: int, head_lr: float,
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=epochs, eta_min=1e-6)
 
-    best_val_acc = 0.0
+    best_balanced = 0.0
     log = []
 
     for epoch in range(1, epochs + 1):
@@ -277,6 +281,8 @@ def train(epochs: int, batch: int, head_lr: float,
         va_loss, va_acc = run_epoch(model, val_loader, criterion,
                                     optimizer, device, False,
                                     f"Ep{epoch:02d} Val  ")
+        va_balanced = balanced_val_accuracy(
+            model, val_loader, device, train_ds.class_to_idx["ai"])
         scheduler.step()
         elapsed = time.time() - t0
 
@@ -285,25 +291,28 @@ def train(epochs: int, batch: int, head_lr: float,
             "train_acc": round(tr_acc * 100, 2),
             "val_loss": round(va_loss, 4),
             "val_acc":  round(va_acc * 100, 2),
+            "val_balanced": round(va_balanced * 100, 2),
             "elapsed_s": round(elapsed, 1),
         }
         log.append(entry)
 
         marker = ""
-        if va_acc > best_val_acc:
-            best_val_acc = va_acc
+        if va_balanced > best_balanced:
+            best_balanced = va_balanced
             torch.save({
                 "epoch":         epoch,
                 "model_state":   model.state_dict(),
                 "val_acc":       va_acc,
+                "val_balanced":  va_balanced,
                 "class_to_idx":  train_ds.class_to_idx,
                 "model_version": "v4",
             }, WEIGHTS_DIR / "detector_v4_best.pth")
-            marker = "  ← best ✓"
+            marker = "  ← best balanced ✓"
 
         print(f"  Epoch {epoch:>3}/{epochs} | "
               f"tr={tr_loss:.4f}/{tr_acc*100:.1f}% | "
               f"va={va_loss:.4f}/{va_acc*100:.1f}% | "
+              f"bal={va_balanced*100:.1f}% | "
               f"{elapsed:.0f}s{marker}")
 
     # Save final
@@ -320,7 +329,7 @@ def train(epochs: int, batch: int, head_lr: float,
 
     print(f"\n{'='*60}")
     print(f"  SentryEye V4 training complete")
-    print(f"  Best val accuracy : {best_val_acc * 100:.1f}%")
+    print(f"  Best balanced acc : {best_balanced * 100:.1f}%")
     print(f"  Weights saved     : weights/detector_v4_best.pth")
     print(f"{'='*60}")
     print(f"\nNext → python tools/calibrate.py --weights weights/detector_v4_best.pth")

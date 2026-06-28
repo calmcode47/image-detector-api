@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Full retrain pipeline for SentryEye AI detector.
+# Run each section in your terminal from the ai-detector/ directory.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+echo "Working directory: $(pwd)"
+
+echo ""
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 1 — Install dependencies (once)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  pip install torch torchvision tqdm datasets huggingface_hub pillow"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 2 — Download / refresh datasets (~30-60 min)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python data/download_hf_datasets.py --all --count 2500"
+echo ""
+echo "  Optional extra real photos:"
+echo "  python data/download_hf_datasets.py --dataset raise --count 1500"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 2b — Ingest hard AI failures (Gemini collages, etc.)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  mkdir -p data/hard_cases/ai && cp /path/to/gemini.png data/hard_cases/ai/"
+echo "  python data/ingest_hard_ai.py --augments 20"
+echo ""
+echo "  Optional — modern commercial generators (DALL-E 3, SD3, SDXL):"
+echo "  python data/download_hf_datasets.py --dataset defactify --count 800"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 3 — Fix swapped CIFAKE labels (only if downloaded BEFORE the fix)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  Skip this if you just ran Step 2 with the fixed downloader."
+echo "  python data/fix_raw_labels.py"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 4 — Quarantine mislabeled raw images"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python data/purge_mislabeled.py --dry-run"
+echo "  python data/purge_mislabeled.py"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 5 — Rebuild balanced train/val/test splits"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python data/balance_and_prepare.py --per_class 3500"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 6 — Train SentryEye V4 (~2-4 hours on Apple Silicon)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python model/train_v4.py --epochs 20 --batch 32 --phase2_start 4"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 6b — Fine-tune on hard cases (after ingesting Gemini failures)"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python model/fine_tune_v4.py --epochs 6 --hard_weight 4 --resume weights/detector_v4_best.pth"
+echo "  # Saves to weights/detector_v4_finetuned.pth (does NOT overwrite best)"
+echo "  # Then calibrate: python tools/calibrate.py --weights weights/detector_v4_finetuned.pth"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 7 — Calibrate decision threshold"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python tools/calibrate.py --weights weights/detector_v4_finetuned.pth"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 8 — Evaluate"
+echo "══════════════════════════════════════════════════════════════"
+echo "  python tools/evaluate.py --weights weights/detector_v4_finetuned.pth"
+echo "  python tools/evaluate_cross_generator.py --weights weights/detector_v4_finetuned.pth"
+echo ""
+
+echo "══════════════════════════════════════════════════════════════"
+echo " STEP 9 — Deploy to API + restart server"
+echo "══════════════════════════════════════════════════════════════"
+echo "  bash scripts/deploy_model.sh weights/detector_v4_finetuned.pth weights/calibration.json"
+echo "  cd ../sentryeye-api"
+echo "  ./scripts/run_api.sh"
+echo ""

@@ -1,7 +1,14 @@
 """
 data/fix_raw_labels.py
 ─────────────────────────────────────────────────────────────────────
-Swaps the incorrectly labeled cifake and artifact raw images to their correct directories.
+One-time fix for CIFAKE images downloaded with inverted labels
+(before the bug was fixed in download_hf_datasets.py).
+
+ONLY run this if your cifake files were downloaded with the OLD buggy script.
+If you re-download with the fixed script, SKIP this step.
+
+Usage:
+  python data/fix_raw_labels.py
 """
 
 from pathlib import Path
@@ -46,7 +53,7 @@ if __name__ == "__main__":
         shutil.rmtree(TMP_DIR)
     
     swap_prefix("cifake")
-    swap_prefix("artifact")
+    # ArtiFact labels were correct in download_hf_datasets.py — do not swap.
     
     if TMP_DIR.exists():
         shutil.rmtree(TMP_DIR)

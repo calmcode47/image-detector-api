@@ -7,12 +7,12 @@ Hugging Face to cover modern generators the model has never seen.
 Datasets downloaded:
   1. CIFAKE          — 60k images (CIFAR-10 real + AI generated via SD 1.4)
   2. ArtiFact        — Diverse multi-generator dataset (SD, Midjourney, DALL-E)
-  3. elsaEU/RAISE    — High-quality real camera photos (Nikon, Canon RAW)
+  3. lmms-lab/flickr30k — Professional photography, substituted for offline RAISE-1k
 
 Why these specifically:
   CIFAKE covers the SD 1.x family comprehensively.
   ArtiFact covers Midjourney v4/v5, DALL-E 2, Stable Diffusion XL.
-  RAISE covers real photos that look professional (not phone snaps).
+  RAISE (Flickr30k) covers real photos that look professional (not phone snaps).
 
 Usage:
   pip install datasets huggingface_hub
@@ -65,15 +65,15 @@ def download_cifake(count: int):
             break
 
         img   = item["image"]
-        label = item["label"]  # 0=real, 1=fake
+        label = item["label"]  # 0=real (CIFAR), 1=fake (SD-generated)
 
         # Upscale CIFAR 32x32 to 256x256 (LANCZOS avoids blocky artifacts)
         img = img.convert("RGB").resize((256, 256), Image.LANCZOS)
 
-        if label == 0 and ai_saved < ai_target:
+        if label == 1 and ai_saved < ai_target:
             img.save(RAW_AI / f"cifake_{ai_saved:05d}.jpg", quality=92)
             ai_saved += 1
-        elif label == 1 and real_saved < real_target:
+        elif label == 0 and real_saved < real_target:
             img.save(RAW_REAL / f"cifake_{real_saved:05d}.jpg", quality=92)
             real_saved += 1
 
@@ -128,9 +128,8 @@ def download_artifact(count: int):
 
 def download_raise(count: int):
     """
-    RAISE-1k: 1000 RAW images from Nikon/Canon cameras.
-    High quality, diverse scenes — much harder for the model to fake-classify.
-    https://huggingface.co/datasets/elsaEU/RAISE1k
+    RAISE-1k replacement: Uses Flickr30k (lmms-lab/flickr30k) to download
+    high-quality, professional photographs (substituting the offline elsaEU/RAISE1k).
     """
     try:
         from datasets import load_dataset
@@ -138,13 +137,13 @@ def download_raise(count: int):
         print("  ❌  Run: pip install datasets")
         return
 
-    print("\n📦  Downloading RAISE-1k real camera photos...")
-    ds = load_dataset("elsaEU/RAISE1k", split="train")
+    print("\n📦  Downloading Flickr30k real photos (substituting RAISE-1k)...")
+    ds = load_dataset("lmms-lab/flickr30k", split="test", streaming=True)
 
     real_saved = len(list(RAW_REAL.glob("raise_*.jpg")))
     print(f"  Already have: {real_saved} (RAISE real)")
 
-    for item in tqdm(ds, desc="  RAISE"):
+    for item in tqdm(ds, desc="  RAISE (Flickr30k)"):
         if real_saved >= count:
             break
         try:
@@ -154,16 +153,15 @@ def download_raise(count: int):
         except Exception:
             continue
 
-    print(f"  ✅  RAISE: {real_saved} real images saved.")
+    print(f"  ✅  RAISE (Flickr30k): {real_saved} real images saved.")
 
 
 # ── GenImage (DALL-E 3, Midjourney v5, SDXL, Wukong) ─────────────────────────
 
 def download_genimage(count: int):
     """
-    GenImage: Covers DALL-E 3, Midjourney v5, Stable Diffusion XL,
-    Wukong, IF, and GLIDE — the most modern generators.
-    https://huggingface.co/datasets/feizc/GenImage
+    GenImage replacement: Uses ehristoforu/midjourney-images to download
+    high-quality Midjourney V5/V6 generated images (substituting the offline feizc/GenImage).
     """
     try:
         from datasets import load_dataset
@@ -171,28 +169,71 @@ def download_genimage(count: int):
         print("  ❌  Run: pip install datasets")
         return
 
-    print("\n📦  Downloading GenImage (DALL-E 3, MJ v5, SDXL)...")
-    # Streaming=True to avoid downloading the entire 300GB dataset
-    ds = load_dataset("feizc/GenImage", split="train",
+    import os
+    os.environ["HF_HUB_ETAG_TIMEOUT"] = "60"
+    os.environ["HF_HUB_DOWNLOAD_TIMEOUT"] = "60"
+
+    print("\n📦  Downloading Midjourney generated images (substituting GenImage)...")
+    # Streaming=True to avoid downloading the entire dataset
+    ds = load_dataset("ehristoforu/midjourney-images", split="train",
                       streaming=True)
 
     ai_saved = len(list(RAW_AI.glob("genimage_*.jpg")))
     print(f"  Already have: {ai_saved} (GenImage AI)")
 
-    for item in tqdm(ds, desc="  GenImage", total=count):
+    for item in tqdm(ds, desc="  GenImage (MJ)", total=count):
         if ai_saved >= count:
             break
         try:
-            label = item.get("label", item.get("target", 1))
-            if label != 1:  # only AI images (label=1)
-                continue
             img = item["image"].convert("RGB").resize((256, 256), Image.LANCZOS)
             img.save(RAW_AI / f"genimage_{ai_saved:05d}.jpg", quality=92)
             ai_saved += 1
         except Exception:
             continue
 
-    print(f"  ✅  GenImage: {ai_saved} AI images saved.")
+    print(f"  ✅  GenImage (MJ): {ai_saved} AI images saved.")
+
+
+# ── Defactify (SD3, SD2.1, SDXL, DALL-E 3, Midjourney v6) ─────────────────────
+
+def download_defactify(count: int):
+    """
+    Defactify / MS COCOAI: modern commercial generators the model often misses.
+    Label_A == 0 → real COCO photo; Label_A == 1 → AI (Label_B = generator id).
+    """
+    try:
+        from datasets import load_dataset
+    except ImportError:
+        print("  ❌  Run: pip install datasets")
+        return
+
+    print("\n📦  Downloading Defactify AI images (SD3, SDXL, DALL-E 3, MJ v6)...")
+    ds = load_dataset(
+        "Rajarshi-Roy-research/Defactify_Image_Dataset",
+        split="train",
+        streaming=True,
+    )
+
+    ai_saved = len(list(RAW_AI.glob("defactify_*.jpg")))
+    print(f"  Already have: {ai_saved} (Defactify AI)")
+
+    for item in tqdm(ds, desc="  Defactify", total=count * 3):
+        if ai_saved >= count:
+            break
+        try:
+            if int(item["Label_A"]) == 0:
+                continue
+            img = item["Image"].convert("RGB").resize((256, 256), Image.LANCZOS)
+            gen_id = int(item["Label_B"])
+            img.save(
+                RAW_AI / f"defactify_{ai_saved:05d}_g{gen_id}.jpg",
+                quality=92,
+            )
+            ai_saved += 1
+        except Exception:
+            continue
+
+    print(f"  ✅  Defactify: {ai_saved} AI images saved.")
 
 
 # ── Summary ───────────────────────────────────────────────────────────────────
@@ -208,7 +249,8 @@ def print_summary():
     print(f"  Real images : {real_total:,}")
     print(f"  Total       : {ai_total + real_total:,}")
     print(f"\n  Breakdown by source:")
-    for tag in ("cifake", "artifact", "genimage", "sdxl", "ds8", "sd21", "sd15ddim"):
+    for tag in ("cifake", "artifact", "genimage", "defactify", "gemini_hard",
+                "sdxl", "ds8", "sd21", "sd15ddim"):
         n = len(list(RAW_AI.glob(f"{tag}_*.jpg")))
         if n > 0:
             print(f"    AI  — {tag:<12}: {n:>5}")
@@ -229,7 +271,8 @@ if __name__ == "__main__":
         description="Download diverse AI/real image datasets from Hugging Face"
     )
     parser.add_argument("--dataset",
-                        choices=["cifake", "artifact", "raise", "genimage"],
+                        choices=["cifake", "artifact", "raise", "genimage",
+                                 "defactify"],
                         help="Which dataset to download")
     parser.add_argument("--all",    action="store_true",
                         help="Download all datasets")
@@ -250,6 +293,8 @@ if __name__ == "__main__":
         download_raise(args.count)
     elif args.dataset == "genimage":
         download_genimage(args.count)
+    elif args.dataset == "defactify":
+        download_defactify(args.count)
     else:
         parser.print_help()
 
