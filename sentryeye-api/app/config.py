@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     CALIBRATION_PATH: Path = Path("weights/calibration.json")
 
     # Inference
-    DEFAULT_THRESHOLD: float = 0.45
+    DEFAULT_THRESHOLD: float = 0.38
     TTA_ENABLED: bool = True
     GRADCAM_ENABLED: bool = True
     MAX_IMAGE_SIZE_MB: int = 10

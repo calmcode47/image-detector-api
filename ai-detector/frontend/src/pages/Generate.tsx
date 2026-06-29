@@ -10,8 +10,6 @@ interface PredictionResult {
   confidence: number
   ai_probability: number
   real_probability: number
-  is_uncertain: boolean
-  decision_margin: number
   gradcam: string
 }
 
@@ -162,8 +160,6 @@ export default function Generate() {
           confidence: data.confidence,
           ai_probability: data.ai_probability ?? (data.is_ai_generated ? data.confidence : (1 - data.confidence)),
           real_probability: data.real_probability ?? (data.is_ai_generated ? (1 - data.confidence) : data.confidence),
-          is_uncertain: data.is_uncertain ?? false,
-          decision_margin: data.decision_margin ?? 0,
           gradcam: data.gradcam_overlay,
         })
         if (data.gradcam_overlay) {
@@ -361,19 +357,19 @@ export default function Generate() {
                       width: 80,
                       height: 80,
                       borderRadius: '50%',
-                      background: result?.is_uncertain ? 'rgba(245, 158, 11, 0.08)' : result?.verdict === 'ai' ? 'rgba(239, 68, 68, 0.08)' : 'rgba(0, 245, 255, 0.08)',
-                      border: `1px solid ${result?.is_uncertain ? '#f59e0b' : result?.verdict === 'ai' ? '#ef4444' : 'var(--cyan)'}`,
+                      background: result?.verdict === 'ai' ? 'rgba(239, 68, 68, 0.08)' : 'rgba(0, 245, 255, 0.08)',
+                      border: `1px solid ${result?.verdict === 'ai' ? '#ef4444' : 'var(--cyan)'}`,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       marginBottom: 16,
-                      boxShadow: result?.is_uncertain ? '0 0 20px rgba(245, 158, 11, 0.18)' : result?.verdict === 'ai' ? '0 0 20px rgba(239, 68, 68, 0.2)' : '0 0 20px rgba(0, 245, 255, 0.2)',
+                      boxShadow: result?.verdict === 'ai' ? '0 0 20px rgba(239, 68, 68, 0.2)' : '0 0 20px rgba(0, 245, 255, 0.2)',
                     }}>
-                      <Zap size={32} color={result?.is_uncertain ? '#f59e0b' : result?.verdict === 'ai' ? '#ef4444' : 'var(--cyan)'} />
+                      <Zap size={32} color={result?.verdict === 'ai' ? '#ef4444' : 'var(--cyan)'} />
                     </div>
 
-                    <div style={{ fontFamily: 'var(--font-display)', fontSize: 44, fontWeight: 900, letterSpacing: '0.06em', textTransform: 'uppercase', color: result?.is_uncertain ? '#f59e0b' : result?.verdict === 'ai' ? '#ef4444' : '#00ff9d', marginBottom: 4 }}>
-                      {result?.is_uncertain ? 'UNCERTAIN' : result?.verdict === 'ai' ? 'AI GENERATED' : 'REAL PHOTO'}
+                    <div style={{ fontFamily: 'var(--font-display)', fontSize: 44, fontWeight: 900, letterSpacing: '0.06em', textTransform: 'uppercase', color: result?.verdict === 'ai' ? '#ef4444' : '#00ff9d', marginBottom: 4 }}>
+                      {result?.verdict === 'ai' ? 'AI GENERATED' : 'REAL PHOTO'}
                     </div>
                     
                     <div style={{
@@ -394,7 +390,7 @@ export default function Generate() {
                       gap: '8px',
                     }}>
                       <span className="status-dot online" style={{ background: 'var(--cyan)', boxShadow: '0 0 8px var(--cyan)', margin: 0 }} />
-                      {result?.is_uncertain ? 'LOW CONFIDENCE FORENSIC MATCH' : `VERDICT DETERMINED WITH ${((result?.confidence ?? 0) * 100).toFixed(1)}% CONFIDENCE`}
+                      {`VERDICT DETERMINED WITH ${((result?.confidence ?? 0) * 100).toFixed(1)}% CONFIDENCE`}
                     </div>
 
                     {/* Telemetry Dashboard Grid */}
@@ -437,7 +433,7 @@ export default function Generate() {
                             { label: 'Execution Speed', val: timeSec ? `${timeSec}s` : 'N/A' },
                             { label: 'AI Probability', val: `${((result?.ai_probability ?? 0) * 100).toFixed(0)}%` },
                             { label: 'Real Probability', val: `${((result?.real_probability ?? 0) * 100).toFixed(0)}%` },
-                            { label: 'Decision Margin', val: `${((result?.decision_margin ?? 0) * 100).toFixed(1)}%` },
+                            { label: 'Classification', val: result?.verdict === 'ai' ? 'AI GENERATED' : 'REAL PHOTO' },
                           ].map((item, i) => (
                             <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px', fontFamily: 'var(--font-mono)' }}>
                               <span style={{ color: 'var(--text-dim)' }}>{item.label}:</span>

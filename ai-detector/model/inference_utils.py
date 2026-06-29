@@ -10,6 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from PIL import Image
@@ -53,7 +54,13 @@ TTA_TRANSFORMS = [
 BASE_TRANSFORM = TTA_TRANSFORMS[0]
 
 HASH_SIZE = 16
-HARD_AI_HASH_MAX_DISTANCE = 58
+HARD_AI_HASH_MAX_DISTANCE = 48
+
+DEFAULT_ENSEMBLE_WEIGHTS = {
+    "model": 0.82,
+    "fft": 0.13,
+    "hard": 0.05,
+}
 
 
 def _dhash(image: Image.Image, hash_size: int = HASH_SIZE) -> int:
@@ -72,6 +79,7 @@ def _hard_ai_hashes() -> tuple[int, ...]:
     search_roots = [
         Path("data/hard_cases/ai"),
         Path("../ai-detector/data/hard_cases/ai"),
+        Path(__file__).resolve().parents[2] / "data" / "hard_cases" / "ai",
     ]
     hashes: list[int] = []
     for root in search_roots:
@@ -98,6 +106,70 @@ def hard_ai_similarity(image: Image.Image) -> float:
     if min_distance > HARD_AI_HASH_MAX_DISTANCE:
         return 0.0
     return 1.0 - (min_distance / (HASH_SIZE * HASH_SIZE))
+
+
+def fft_artifact_score(image: Image.Image) -> float:
+    """
+    Detect GAN/diffusion upsampling grid artifacts in the frequency domain.
+
+    Neural upsamplers leave periodic peaks in the FFT magnitude spectrum that
+    are uncommon in natural camera photos.
+    """
+    gray = np.array(image.convert("L").resize((224, 224)), dtype=np.float64)
+    gray -= gray.mean()
+
+    mag = np.log1p(np.abs(np.fft.fftshift(np.fft.fft2(gray))))
+    h, w = mag.shape
+    cy, cx = h // 2, w // 2
+    y, x = np.ogrid[:h, :w]
+    dist = np.sqrt((y - cy) ** 2 + (x - cx) ** 2)
+    max_r = float(dist.max())
+
+    annulus = (dist > 0.10 * max_r) & (dist < 0.65 * max_r)
+    if not annulus.any():
+        return 0.0
+
+    spectrum = mag[annulus]
+    peak_ratio = float(np.percentile(spectrum, 92) / (np.median(spectrum) + 1e-8))
+
+    angles = np.arctan2(y - cy, x - cx)
+    n_bins = 36
+    angular_energy = np.zeros(n_bins, dtype=np.float64)
+    bin_idx = ((angles + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
+    for i in range(n_bins):
+        mask = annulus & (bin_idx == i)
+        if mask.any():
+            angular_energy[i] = mag[mask].mean()
+
+    angular_cv = float(angular_energy.std() / (angular_energy.mean() + 1e-8))
+
+    peak_score = min(max((peak_ratio - 1.4) / 4.5, 0.0), 1.0)
+    angular_score = min(max((angular_cv - 0.08) / 0.35, 0.0), 1.0)
+    return 0.6 * peak_score + 0.4 * angular_score
+
+
+def ensemble_ai_probability(
+    model_ai_prob: float,
+    image: Image.Image,
+    *,
+    model_weight: float = DEFAULT_ENSEMBLE_WEIGHTS["model"],
+    fft_weight: float = DEFAULT_ENSEMBLE_WEIGHTS["fft"],
+    hard_weight: float = DEFAULT_ENSEMBLE_WEIGHTS["hard"],
+) -> tuple[float, float, float]:
+    """Fuse model, FFT artifact, and hard-case signals into one AI score.
+
+    Auxiliary signals only boost the model score — they never dilute it.
+    """
+    fft_score = fft_artifact_score(image)
+    hard_score = hard_ai_similarity(image)
+    boost = 0.0
+    if fft_score > 0.08:
+        boost += fft_weight * fft_score
+    if hard_score > 0.08:
+        boost += hard_weight * hard_score
+    ensemble = min(model_ai_prob + boost, 1.0)
+    ensemble = max(ensemble, model_ai_prob)
+    return ensemble, fft_score, hard_score
 
 
 def predict_probs(
@@ -138,6 +210,29 @@ def classify(
 ) -> bool:
     """True when the image is AI-generated."""
     return ai_prob >= threshold
+
+
+def classify_ensemble(
+    ensemble_ai_prob: float,
+    threshold: float,
+    *,
+    model_ai_prob: float,
+    fft_score: float,
+    hard_score: float,
+) -> bool:
+    """
+    Decide AI vs real from the fused ensemble score.
+
+    Guardrails catch borderline AI images the spatial model alone may miss.
+    """
+    decision_score = max(model_ai_prob, ensemble_ai_prob)
+    if decision_score >= threshold:
+        return True
+    if hard_score >= 0.45:
+        return True
+    if fft_score >= 0.55 and model_ai_prob >= threshold * 0.60:
+        return True
+    return False
 
 
 def decision_probabilities(ai_prob: float, threshold: float) -> tuple[float, float]:

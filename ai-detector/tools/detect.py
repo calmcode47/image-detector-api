@@ -29,10 +29,11 @@ def load_config():
         with open(cal_path) as f:
             cfg = json.load(f)
         return {
-            "threshold": cfg.get("threshold", 0.5),
+            "threshold": cfg.get("threshold", 0.38),
             "temperature": cfg.get("temperature", 1.0),
             "use_tta": cfg.get("use_tta", True),
             "weights": cfg.get("weights", WEIGHTS_V4),
+            "ensemble_weights": cfg.get("ensemble_weights"),
         }
     return {
         "threshold": 0.5,
@@ -49,18 +50,37 @@ def load_model(weights_path: str, device):
 
 
 def predict(image_path: str, model, device, ai_class_idx: int, threshold: float,
-            temperature: float = 1.0, use_tta: bool = True) -> dict:
-    from model.inference_utils import classify, predict_probs
+            temperature: float = 1.0, use_tta: bool = True,
+            ensemble_weights: dict | None = None) -> dict:
+    from model.inference_utils import (
+        DEFAULT_ENSEMBLE_WEIGHTS,
+        classify_ensemble,
+        ensemble_ai_probability,
+        predict_probs,
+    )
 
+    weights = ensemble_weights or DEFAULT_ENSEMBLE_WEIGHTS
     img = Image.open(image_path).convert("RGB")
     ai_p, real_p, _ = predict_probs(
         model, img, device, ai_class_idx,
         use_tta=use_tta, temperature=temperature,
     )
+    ensemble_p, fft_score, hard_score = ensemble_ai_probability(
+        ai_p, img,
+        model_weight=weights.get("model", DEFAULT_ENSEMBLE_WEIGHTS["model"]),
+        fft_weight=weights.get("fft", DEFAULT_ENSEMBLE_WEIGHTS["fft"]),
+        hard_weight=weights.get("hard", DEFAULT_ENSEMBLE_WEIGHTS["hard"]),
+    )
+    is_ai = classify_ensemble(
+        ensemble_p, threshold,
+        model_ai_prob=ai_p,
+        fft_score=fft_score,
+        hard_score=hard_score,
+    )
 
     return {
         "file":             Path(image_path).name,
-        "verdict":          "AI GENERATED" if classify(ai_p, real_p, threshold) else "REAL PHOTO",
+        "verdict":          "AI GENERATED" if is_ai else "REAL PHOTO",
         "confidence":       round(max(ai_p, real_p) * 100, 2),
         "ai_probability":   round(ai_p * 100, 2),
         "real_probability": round(real_p * 100, 2),
@@ -95,7 +115,10 @@ def run(args):
     model, _, ai_idx = load_model(weights, device)
 
     if args.image:
-        r = predict(args.image, model, device, ai_idx, threshold, temperature, use_tta)
+        r = predict(
+            args.image, model, device, ai_idx, threshold, temperature, use_tta,
+            ensemble_weights=config.get("ensemble_weights"),
+        )
         print_result(r)
         if args.heatmap:
             from tools.gradcam import run as gradcam_run
@@ -108,7 +131,10 @@ def run(args):
                   list(folder.glob("*.webp")))
         results = []
         for img_path in sorted(imgs):
-            r = predict(str(img_path), model, device, ai_idx, threshold, temperature, use_tta)
+            r = predict(
+                str(img_path), model, device, ai_idx, threshold, temperature, use_tta,
+                ensemble_weights=config.get("ensemble_weights"),
+            )
             results.append(r)
             icon = "🤖" if "AI" in r["verdict"] else "📷"
             print(f"  {icon} {r['file']:<40} "

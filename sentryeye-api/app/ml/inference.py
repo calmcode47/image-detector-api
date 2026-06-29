@@ -8,9 +8,10 @@ from PIL import Image
 from app.config import settings
 from app.ml.inference_utils import (
     BASE_TRANSFORM,
-    classify,
+    DEFAULT_ENSEMBLE_WEIGHTS,
+    classify_ensemble,
     decision_probabilities,
-    hard_ai_similarity,
+    ensemble_ai_probability,
     predict_probs,
 )
 from app.ml.loader import (
@@ -76,23 +77,42 @@ def run_inference(
 
     raw_ai_prob = ai_prob
     raw_real_prob = real_prob
-    is_ai = classify(ai_prob, real_prob, threshold)
-    hard_ai_score = hard_ai_similarity(img)
-    hard_ai_override = False
-    if not is_ai and hard_ai_score >= 0.77:
-        hard_ai_override = True
-        is_ai = True
-        ai_prob = max(ai_prob, min(0.85, 0.50 + (0.35 * hard_ai_score)))
+
+    ensemble_weights = calibration.get("ensemble_weights", DEFAULT_ENSEMBLE_WEIGHTS)
+    ensemble_ai_prob, fft_score, hard_score = ensemble_ai_probability(
+        ai_prob,
+        img,
+        model_weight=ensemble_weights.get("model", DEFAULT_ENSEMBLE_WEIGHTS["model"]),
+        fft_weight=ensemble_weights.get("fft", DEFAULT_ENSEMBLE_WEIGHTS["fft"]),
+        hard_weight=ensemble_weights.get("hard", DEFAULT_ENSEMBLE_WEIGHTS["hard"]),
+    )
+
+    is_ai = classify_ensemble(
+        ensemble_ai_prob,
+        threshold,
+        model_ai_prob=ai_prob,
+        fft_score=fft_score,
+        hard_score=hard_score,
+    )
+
+    if is_ai:
+        ai_prob = max(ai_prob, ensemble_ai_prob)
         real_prob = 1.0 - ai_prob
-        _log.info(
-            "[INFERENCE] hard AI guardrail activated score=%.4f adjusted_ai_prob=%.4f",
-            hard_ai_score,
-            ai_prob,
-        )
+    else:
+        ai_prob = min(ai_prob, ensemble_ai_prob)
+        real_prob = 1.0 - ai_prob
+
+    _log.info(
+        "[INFERENCE] ensemble=%.4f model=%.4f fft=%.4f hard=%.4f threshold=%.2f → %s",
+        ensemble_ai_prob,
+        raw_ai_prob,
+        fft_score,
+        hard_score,
+        threshold,
+        "AI" if is_ai else "REAL",
+    )
 
     label = "AI_GENERATED" if is_ai else "REAL_PHOTO"
-    decision_margin = abs(raw_ai_prob - threshold)
-    is_uncertain = not hard_ai_override and decision_margin < 0.08
     display_ai_prob, display_real_prob = decision_probabilities(ai_prob, threshold)
     confidence = display_ai_prob if is_ai else display_real_prob
 
@@ -122,10 +142,11 @@ def run_inference(
         real_probability=round(display_real_prob, 4),
         raw_score=round(raw_logit, 6),
         threshold_used=threshold,
-        is_uncertain=is_uncertain,
-        decision_margin=round(decision_margin, 4),
         raw_ai_probability=round(raw_ai_prob, 4),
         raw_real_probability=round(raw_real_prob, 4),
+        ensemble_ai_probability=round(ensemble_ai_prob, 4),
+        fft_artifact_score=round(fft_score, 4),
+        hard_ai_similarity=round(hard_score, 4),
         gradcam_overlay=gradcam_b64,
         inference_ms=round(elapsed_ms, 2),
         model_version=get_model_version(),

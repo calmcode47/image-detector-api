@@ -14,10 +14,11 @@ class PredictionResult(BaseModel):
     real_probability: float = Field(..., ge=0.0, le=1.0, description="Probability image is a real photo")
     raw_score: float = Field(..., description="Raw AI-class logit before threshold")
     threshold_used: float = Field(..., description="Calibrated decision threshold")
-    is_uncertain: bool = Field(False, description="True when the score is close to the decision threshold")
-    decision_margin: float = Field(0.0, description="Absolute distance from the calibrated threshold")
     raw_ai_probability: Optional[float] = Field(None, ge=0.0, le=1.0, description="Unadjusted model AI probability")
     raw_real_probability: Optional[float] = Field(None, ge=0.0, le=1.0, description="Unadjusted model real probability")
+    ensemble_ai_probability: Optional[float] = Field(None, ge=0.0, le=1.0, description="Fused ensemble AI score used for classification")
+    fft_artifact_score: Optional[float] = Field(None, ge=0.0, le=1.0, description="FFT frequency-domain artifact score")
+    hard_ai_similarity: Optional[float] = Field(None, ge=0.0, le=1.0, description="Perceptual-hash similarity to known hard AI cases")
     gradcam_overlay: Optional[str] = Field(
         None, description="Base64-encoded Grad-CAM heatmap (PNG)"
     )

@@ -50,10 +50,11 @@ from PIL import Image, ImageEnhance
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from model.inference_utils import (
+    DEFAULT_ENSEMBLE_WEIGHTS,
     TTA_TRANSFORMS,
-    classify,
+    classify_ensemble,
     decision_probabilities,
-    hard_ai_similarity,
+    ensemble_ai_probability,
     predict_probs,
 )
 
@@ -72,9 +73,10 @@ model = None
 idx_to_class = {}
 ai_class_idx = 0
 model_version = "v1"
-threshold = 0.5
+threshold = 0.38
 temperature = 1.0
 use_tta = True
+ensemble_weights = dict(DEFAULT_ENSEMBLE_WEIGHTS)
 device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -85,10 +87,11 @@ def load_config():
         with open(cal_path) as f:
             cfg = json.load(f)
         return {
-            "threshold": cfg.get("threshold", 0.5),
+            "threshold": cfg.get("threshold", 0.38),
             "temperature": cfg.get("temperature", 1.0),
             "use_tta": cfg.get("use_tta", True),
             "weights": cfg.get("weights", WEIGHTS_V4),
+            "ensemble_weights": cfg.get("ensemble_weights", dict(DEFAULT_ENSEMBLE_WEIGHTS)),
         }
     if Path(WEIGHTS_V4).exists():
         return {
@@ -107,12 +110,13 @@ def load_config():
 
 def _load_model():
     """Loads the model and class mapping."""
-    global model, idx_to_class, ai_class_idx, threshold, model_version, temperature, use_tta
+    global model, idx_to_class, ai_class_idx, threshold, model_version, temperature, use_tta, ensemble_weights
     
     runtime_config = load_config()
     threshold = float(runtime_config["threshold"])
     temperature = max(float(runtime_config["temperature"]), 1e-6)
     use_tta = bool(runtime_config["use_tta"])
+    ensemble_weights = dict(runtime_config.get("ensemble_weights", DEFAULT_ENSEMBLE_WEIGHTS))
     weights_path = Path(runtime_config["weights"])
     
     if not weights_path.exists():
@@ -294,22 +298,31 @@ def generate_gradcam_overlay(img_pil: Image.Image, input_tensor: torch.Tensor, p
         logger.warning("Error in Grad-CAM generation: %s", e)
         return ""
 def _predict(pil_img: Image.Image) -> dict:
-    global model, device, ai_class_idx, temperature, threshold, use_tta
+    global model, device, ai_class_idx, temperature, threshold, use_tta, ensemble_weights
     ai_p, real_p, raw_score = predict_probs(
         model, pil_img, device, ai_class_idx,
         use_tta=use_tta, temperature=temperature,
     )
-    is_ai = classify(ai_p, real_p, threshold)
-    hard_ai_score = hard_ai_similarity(pil_img)
-    if not is_ai and hard_ai_score >= 0.77:
-        is_ai = True
-        ai_p = max(ai_p, min(0.85, 0.50 + (0.35 * hard_ai_score)))
+    ensemble_p, fft_score, hard_score = ensemble_ai_probability(
+        ai_p,
+        pil_img,
+        model_weight=ensemble_weights.get("model", DEFAULT_ENSEMBLE_WEIGHTS["model"]),
+        fft_weight=ensemble_weights.get("fft", DEFAULT_ENSEMBLE_WEIGHTS["fft"]),
+        hard_weight=ensemble_weights.get("hard", DEFAULT_ENSEMBLE_WEIGHTS["hard"]),
+    )
+    is_ai = classify_ensemble(
+        ensemble_p,
+        threshold,
+        model_ai_prob=ai_p,
+        fft_score=fft_score,
+        hard_score=hard_score,
+    )
+    if is_ai:
+        ai_p = max(ai_p, ensemble_p)
         real_p = 1.0 - ai_p
-        logger.info(
-            "Hard AI guardrail activated score=%.4f adjusted_ai_prob=%.4f",
-            hard_ai_score,
-            ai_p,
-        )
+    else:
+        ai_p = min(ai_p, ensemble_p)
+        real_p = 1.0 - ai_p
 
     display_ai_p, display_real_p = decision_probabilities(ai_p, threshold)
 
@@ -328,7 +341,6 @@ def _predict_sync(img_pil: Image.Image, explain: bool) -> dict:
     """Synchronous inference — runs in thread pool via asyncio.to_thread."""
     global model, ai_class_idx, threshold, device
     
-    # Classification prediction using TTA
     res = _predict(img_pil)
     
     ai_idx = ai_class_idx
@@ -338,12 +350,8 @@ def _predict_sync(img_pil: Image.Image, explain: bool) -> dict:
     raw_real_p = res.pop("_real_probability")
     raw_score = res.pop("_raw_score")
 
-    if classify(raw_ai_p, raw_real_p, threshold):
-        pred_class = "ai"
-        pred_idx = ai_idx
-    else:
-        pred_class = "real"
-        pred_idx = real_idx
+    pred_class = "ai" if res["verdict"] == "AI_GENERATED" else "real"
+    pred_idx = ai_idx if pred_class == "ai" else real_idx
     ai_p, real_p = decision_probabilities(raw_ai_p, threshold)
     confidence = ai_p if pred_class == "ai" else real_p
         

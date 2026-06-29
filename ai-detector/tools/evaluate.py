@@ -23,7 +23,12 @@ from PIL import Image
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from model.inference_utils import classify, predict_probs
+from model.inference_utils import (
+    DEFAULT_ENSEMBLE_WEIGHTS,
+    classify_ensemble,
+    ensemble_ai_probability,
+    predict_probs,
+)
 from model.load_utils import load_checkpoint
 
 DATA_DIR    = Path("data/processed")
@@ -45,10 +50,11 @@ def load_runtime_config(weights_path: str) -> dict:
     with open(CALIBRATION) as f:
         cfg = json.load(f)
     return {
-        "threshold": cfg.get("threshold", 0.5),
+        "threshold": cfg.get("threshold", 0.38),
         "temperature": cfg.get("temperature", 1.0),
         "use_tta": cfg.get("use_tta", True),
         "weights": weights_path or cfg.get("weights", "weights/detector_v4_best.pth"),
+        "ensemble_weights": cfg.get("ensemble_weights", dict(DEFAULT_ENSEMBLE_WEIGHTS)),
     }
 
 
@@ -72,6 +78,7 @@ def evaluate(weights_path: str):
     temperature = max(float(config["temperature"]), 1e-6)
     use_tta = bool(config["use_tta"])
     weights = config["weights"]
+    ensemble_weights = config.get("ensemble_weights", dict(DEFAULT_ENSEMBLE_WEIGHTS))
 
     model, version, class_to_idx, idx_to_class = load_checkpoint(weights, device)
     ai_idx = class_to_idx["ai"]
@@ -82,7 +89,9 @@ def evaluate(weights_path: str):
     print(f"    Version    : {version}")
     print(f"    Threshold  : {threshold:.2f}")
     print(f"    Temperature: {temperature:.2f}")
-    print(f"    TTA        : {use_tta}\n")
+    print(f"    TTA        : {use_tta}")
+    print(f"    Ensemble   : model={ensemble_weights['model']}, "
+          f"fft={ensemble_weights['fft']}, hard={ensemble_weights['hard']}\n")
 
     class_names = [idx_to_class[i] for i in sorted(idx_to_class)]
     all_labels, all_preds, all_probs = [], [], []
@@ -96,10 +105,25 @@ def evaluate(weights_path: str):
             model, img, device, ai_idx,
             use_tta=use_tta, temperature=temperature,
         )
-        pred = ai_idx if classify(ai_prob, real_prob, threshold) else class_to_idx["real"]
+        ensemble_prob, fft_score, hard_score = ensemble_ai_probability(
+            ai_prob,
+            img,
+            model_weight=ensemble_weights.get("model", DEFAULT_ENSEMBLE_WEIGHTS["model"]),
+            fft_weight=ensemble_weights.get("fft", DEFAULT_ENSEMBLE_WEIGHTS["fft"]),
+            hard_weight=ensemble_weights.get("hard", DEFAULT_ENSEMBLE_WEIGHTS["hard"]),
+        )
+        is_ai = classify_ensemble(
+            ensemble_prob,
+            threshold,
+            model_ai_prob=ai_prob,
+            fft_score=fft_score,
+            hard_score=hard_score,
+        )
+        pred = ai_idx if is_ai else class_to_idx["real"]
+        decision_prob = ensemble_prob if is_ai else (1.0 - ensemble_prob)
         probs_by_idx = [0.0] * len(idx_to_class)
-        probs_by_idx[ai_idx] = ai_prob
-        probs_by_idx[class_to_idx["real"]] = real_prob
+        probs_by_idx[ai_idx] = decision_prob
+        probs_by_idx[class_to_idx["real"]] = 1.0 - decision_prob
         all_labels.append(label)
         all_preds.append(pred)
         all_probs.append(probs_by_idx)
