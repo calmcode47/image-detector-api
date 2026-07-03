@@ -21,19 +21,25 @@ WORKDIR /app
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Runtime system libs for OpenCV
+# Runtime system libs for OpenCV + curl for weight download
 RUN apt-get update && apt-get install -y \
-    libglib2.0-0 libsm6 libxext6 libxrender1 \
+    libglib2.0-0 libsm6 libxext6 libxrender1 curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy application code
 COPY app/ ./app/
-COPY weights/ ./weights/
+COPY data/ ./data/
+COPY scripts/ ./scripts/
+
+# Download model weights from GitHub Release (weights/ is gitignored)
+RUN chmod +x scripts/download_weights.sh scripts/start.sh \
+    && ./scripts/download_weights.sh weights
 
 # Non-root user for security
-RUN adduser --disabled-password --gecos "" appuser
+RUN adduser --disabled-password --gecos "" appuser \
+    && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["./scripts/start.sh"]

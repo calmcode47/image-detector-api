@@ -1,6 +1,6 @@
 import { useState, useEffect, Suspense, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import axios from 'axios'
+import { api } from '@/lib/api'
 import { Zap, Download, RefreshCw, X, AlertCircle } from 'lucide-react'
 import HologramOrb from '@/three/HologramOrb'
 import DiffusionAnimation from '@/three/DiffusionAnimation'
@@ -38,7 +38,7 @@ export default function Generate() {
   }
 
   useEffect(() => {
-    axios.get('/api/v1/health')
+    api.get('/api/v1/health')
       .then(r => { setModelLoaded(r.data?.model_loaded ?? false); setDevice(r.data?.device ?? 'cpu') })
       .catch(() => showToast('Backend not connected. Start the FastAPI server first.'))
   }, [])
@@ -143,11 +143,8 @@ export default function Generate() {
     const startTime = performance.now()
     
     try {
-      const res = await axios.post('/api/v1/predict?gradcam=true&tta=true', formData, {
-        headers: { 
-          'Content-Type': 'multipart/form-data',
-          'X-API-Key': 'your_super_secret_key_here'
-        },
+      const res = await api.post('/api/v1/predict?gradcam=true&tta=true', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
       })
       const data = res.data
       setAnimProgress(1) // Force 100%

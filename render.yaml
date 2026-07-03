@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: sentryeye-api
+    runtime: docker
+    rootDir: sentryeye-api
+    dockerfilePath: ./Dockerfile
+    region: oregon
+    plan: standard
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: API_KEY
+        sync: false
+      - key: TTA_ENABLED
+        value: "true"
+      - key: GRADCAM_ENABLED
+        value: "true"
+      - key: WEIGHTS_RELEASE_TAG
+        value: v1.0.0-weights
