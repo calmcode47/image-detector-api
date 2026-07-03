@@ -3,8 +3,14 @@
 set -euo pipefail
 
 RELEASE_TAG="${WEIGHTS_RELEASE_TAG:-v1.0.0-weights}"
-BASE_URL="https://github.com/calmcode47/image-detector-api/releases/download/${RELEASE_TAG}"
+REPO="${WEIGHTS_REPO:-calmcode47/image-detector-api}"
+BASE_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
 WEIGHTS_DIR="${1:-weights}"
+AUTH_HEADER=()
+
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  AUTH_HEADER=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+fi
 
 mkdir -p "${WEIGHTS_DIR}"
 
@@ -17,6 +23,7 @@ download_if_missing() {
   fi
   echo "↓ Downloading ${filename} from release ${RELEASE_TAG}..."
   curl -fsSL --retry 3 --retry-delay 5 \
+    "${AUTH_HEADER[@]}" \
     -o "${dest}" "${BASE_URL}/${filename}"
   echo "✓ ${filename} downloaded ($(du -h "${dest}" | cut -f1))"
 }

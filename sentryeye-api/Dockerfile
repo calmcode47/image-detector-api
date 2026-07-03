@@ -31,9 +31,12 @@ COPY app/ ./app/
 COPY data/ ./data/
 COPY scripts/ ./scripts/
 
-# Download model weights from GitHub Release (weights/ is gitignored)
+# Model weights are gitignored; download from GitHub Release at build time.
+ARG GITHUB_TOKEN=""
+ENV GITHUB_TOKEN=${GITHUB_TOKEN}
 RUN chmod +x scripts/download_weights.sh scripts/start.sh \
-    && ./scripts/download_weights.sh weights
+    && ./scripts/download_weights.sh weights \
+    && test -s weights/detector_v4_best.pth
 
 # Non-root user for security
 RUN adduser --disabled-password --gecos "" appuser \

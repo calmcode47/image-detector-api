@@ -30,6 +30,8 @@ jobs:
         with:
           context: ./sentryeye-api
           push: true
+          build-args: |
+            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
           tags: |
             ghcr.io/calmcode47/sentryeye-api:latest
             ghcr.io/calmcode47/sentryeye-api:${{ github.sha }}
