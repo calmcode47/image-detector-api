@@ -1,6 +1,7 @@
 import torch
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from app.config import settings
@@ -96,7 +97,12 @@ def load_model():
     """
     global _model, _device, _model_version, _calibration
 
-    _device = get_device()
+    import gc
+    import os
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    torch.set_num_threads(1)
+
+    _device = torch.device("cpu")
     _calibration = load_calibration()
     logger.info(f"Using device: {_device}")
 
@@ -112,6 +118,7 @@ def load_model():
                 _model = _load_model_weights(path, _device)
                 _model_version = version
                 logger.info(f"Model {version} loaded from {path}")
+                gc.collect()
                 _warmup()
                 return
             except Exception as e:
@@ -121,11 +128,11 @@ def load_model():
 
 
 def _warmup():
-    """
-    Run a dummy forward pass to pre-compile MPS/CUDA kernels.
-    Prevents slow first-request latency.
-    """
+    """Optional warmup; skipped on low-memory hosts to reduce startup RAM."""
     global _model, _device
+    if os.environ.get("SKIP_WARMUP", "false").lower() == "true":
+        logger.info("Skipping model warmup (SKIP_WARMUP=true).")
+        return
     logger.info("Warming up model kernels...")
     dummy = torch.zeros(1, 3, 224, 224).to(_device)
     with torch.no_grad():
