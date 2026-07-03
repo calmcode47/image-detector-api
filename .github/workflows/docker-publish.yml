@@ -25,13 +25,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download model weights
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p sentryeye-api/weights
+          gh release download v1.0.0-weights \
+            --repo calmcode47/image-detector-api \
+            --dir sentryeye-api/weights \
+            --pattern 'detector_v4_best.pth' \
+            --pattern 'calibration.json'
+          ls -lah sentryeye-api/weights/
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: ./sentryeye-api
           push: true
-          build-args: |
-            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
           tags: |
             ghcr.io/calmcode47/sentryeye-api:latest
             ghcr.io/calmcode47/sentryeye-api:${{ github.sha }}
