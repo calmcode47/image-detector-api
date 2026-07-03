@@ -26,13 +26,13 @@ RUN apt-get update && apt-get install -y \
     libglib2.0-0 libsm6 libxext6 libxrender1 curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy application code and model weights (weights downloaded in CI before build)
+# Copy application code; download model weights from public GitHub Release
 COPY app/ ./app/
 COPY data/ ./data/
 COPY scripts/ ./scripts/
-COPY weights/ ./weights/
 
 RUN chmod +x scripts/download_weights.sh scripts/start.sh \
+    && ./scripts/download_weights.sh weights \
     && test -s weights/detector_v4_best.pth
 
 # Non-root user for security
