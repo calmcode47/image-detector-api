@@ -45,3 +45,12 @@ jobs:
           tags: |
             ghcr.io/calmcode47/sentryeye-api:latest
             ghcr.io/calmcode47/sentryeye-api:${{ github.sha }}
+
+      - name: Make container package public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --method PUT \
+            -H "Accept: application/vnd.github+json" \
+            /user/packages/container/sentryeye-api/visibility \
+            -f visibility=public
