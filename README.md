@@ -2,7 +2,7 @@
 
 SentryEye classifies images as **AI-generated** or **real photographs**. The system combines a dual-branch deep learning model (spatial + frequency analysis), ensemble decision logic, a production REST API, and a React web interface.
 
-**Repository:** [calmcode47/image-detector-api](https://github.com/calmcode47/image-detector-api)
+**Live Now:** https://frontend-five-ruby-77.vercel.app/
 
 ## Features
 
@@ -136,13 +136,3 @@ GitHub Actions runs on push to `main` and `develop`:
 
 - Python 3.11: architecture tests, data pipeline tests, lint
 - Node 20: TypeScript check and frontend build
-
-## Documentation
-
-- [PROJECT_REPORT.md](PROJECT_REPORT.md) — Full project status, architecture, and roadmap
-- [sentryeye-api/README.md](sentryeye-api/README.md) — Production API setup
-- [ai-detector/frontend/README.md](ai-detector/frontend/README.md) — Frontend development
-
-## License
-
-See repository for license details.
