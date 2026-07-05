@@ -113,7 +113,7 @@ The production model is **SentryEye V4** — a ~21M-parameter classifier built o
 | AI recall | 82.67% |
 | Real recall | 58.67% |
 
-The classifier is tuned to **prioritize catching AI-generated images**. Borderline real photos may be flagged as AI; see [PROJECT_REPORT.md](PROJECT_REPORT.md) for full metrics and roadmap.
+The classifier is tuned to **prioritize catching AI-generated images**. Borderline real photos may be flagged as AI.
 
 ## Training & Deployment
 
