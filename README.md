@@ -2,8 +2,6 @@
 
 SentryEye classifies images as **AI-generated** or **real photographs**. The system combines a dual-branch deep learning model (spatial + frequency analysis), ensemble decision logic, a production REST API, and a React web interface.
 
-**Live Now:** https://frontend-five-ruby-77.vercel.app/
-
 ## Features
 
 - Binary classification: `AI_GENERATED` vs `REAL_PHOTO`
